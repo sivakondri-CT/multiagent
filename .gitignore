@@ -1,0 +1,7 @@
+node_modules/
+runs/
+test-results/
+.agents/
+.codex/
+seed.spec.ts
+specs/

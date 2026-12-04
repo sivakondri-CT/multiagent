@@ -1,0 +1,14 @@
+{
+  "name": "playwright-pro",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "agents": "playwright init-agents --loop=codex",
+    "browser": "node --input-type=module -e \"import {createRequire} from 'node:module'; import {execFileSync} from 'node:child_process'; import {dirname,join} from 'node:path'; const resolve = createRequire(createRequire(import.meta.url).resolve('@playwright/mcp')); const cli = join(dirname(resolve.resolve('playwright/package.json')),'cli.js'); execFileSync(process.execPath,[cli,'install','chromium'],{stdio:'inherit'});\""
+  },
+  "dependencies": {
+    "@playwright/test": "^1.58.0",
+    "@playwright/mcp": "^0.0.68"
+  }
+}

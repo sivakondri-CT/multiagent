@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PlaywrightPRO</title>
+<style>
+  :root { font: 16px/1.5 system-ui, sans-serif; color-scheme: dark; background: #111719; color: #e5efea }
+  body { margin: 0 } main { max-width: 960px; margin: auto; padding: 3rem 1.25rem }
+  h1 { font-size: clamp(2.5rem, 7vw, 4rem); letter-spacing: -.06em; margin: 0 }
+  h2 { margin-top: 0; font-size: 1.25rem } p { color: #aabcb4 }
+  section, form { padding: 1.5rem; background: #182125; border: 1px solid #35434a; border-radius: 12px; margin: 1.25rem 0 }
+  label { display: grid; gap: .45rem; margin-bottom: 1rem }
+  input, textarea { font: inherit; padding: .65rem; border-radius: 6px; border: 1px solid #526269; background: #0e161a; color: inherit }
+  textarea { min-height: 6rem; resize: vertical }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 6px; padding: .65rem 1rem; cursor: pointer; background: #8deabe; color: #102019 }
+  button:disabled { opacity: .5; cursor: wait } a { color: #8deabe }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 26rem; overflow: auto; background: #0e161a; border-radius: 6px; padding: 1rem }
+</style>
+<main>
+  <h1>PlaywrightPRO</h1>
+  <p>Explore a website with Playwright MCP and turn observed user flows into tests.</p>
+  <form id="setup">
+    <h2>New test run</h2>
+    <label>Website URL <input name="url" type="url" placeholder="https://example.com" required></label>
+    <label>Test requirements <textarea name="requirements" placeholder="Verify that a guest can search for an album and open the results." maxlength="10000" required></textarea></label>
+    <button>Start planning</button>
+  </form>
+  <p id="status" role="status">Ready to start</p>
+  <section id="activity" hidden><h2>Live browser activity</h2>
+    <p id="browser-action" role="status"></p>
+    <p id="preview-status">Waiting for a browser snapshot…</p>
+    <img id="preview" alt="Latest browser snapshot" style="width: 100%; height: auto" hidden>
+    <pre></pre>
+    <a id="video" hidden target="_blank" rel="noopener">Watch browser recording</a>
+  </section>
+  <section id="plan" hidden><h2>Test plan</h2><a download>Download Markdown</a><pre></pre></section>
+  <section id="code" hidden><h2>Python Playwright test</h2><a download>Download Python test</a><pre></pre></section>
+  <form id="repair" hidden>
+    <h2>Repair a failing test</h2>
+    <label>Playwright failure report <textarea name="failure" maxlength="12000" required></textarea></label>
+    <button>Run Healer</button>
+  </form>
+</main>
+<script type="module">
+  const setup = document.querySelector('#setup');
+  const repair = document.querySelector('#repair');
+  const status = document.querySelector('#status');
+  let id;
+  const labels = { queued: 'Queued', planner: 'Planner is exploring the site',
+    generator: 'Generator is writing the spec', healer: 'Healer is reviewing the failure',
+    ready: 'Artifacts ready', blocked: 'Browser exploration blocked', failed: 'Run failed' };
+  async function request(path, data) {
+    const response = await fetch(path, data && { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    return result;
+  }
+  async function monitor() {
+    for (;;) {
+      const run = await request('/runs/' + id);
+      status.textContent = labels[run.stage] + (run.error ? ' · ' + run.error : '');
+      const activity = document.querySelector('#activity');
+      activity.hidden = false;
+      const preview = document.querySelector('#preview');
+      preview.hidden = !run.previewVersion;
+      document.querySelector('#preview-status').textContent = run.previewVersion
+        ? 'Latest browser snapshot' : 'Waiting for a browser snapshot…';
+      if (run.previewVersion) {
+        const url = '/runs/' + id + '/preview?v=' + run.previewVersion;
+        if (preview.getAttribute('src') !== url) preview.src = url;
+      }
+      const latest = run.activity.at(-1);
+      const browsing = ['planner', 'healer'].includes(run.stage);
+      document.querySelector('#browser-action').textContent = browsing && latest?.role === run.stage && latest.active
+        ? 'Running browser action: ' + latest.action
+        : browsing ? 'Waiting for the next browser action…' : labels[run.stage];
+      activity.querySelector('pre').textContent = run.activity.map(event =>
+        [event.role, event.action, event.status, event.detail].filter(Boolean).join(' · ')
+      ).reverse().join('\n') || 'Waiting for browser tool events…';
+      const video = document.querySelector('#video');
+      video.hidden = !run.hasVideo;
+      video.href = '/runs/' + id + '/video';
+      for (const name of ['plan', 'code']) {
+        const panel = document.getElementById(name);
+        panel.hidden = !run[name];
+        panel.querySelector('pre').textContent = run[name] || '';
+        panel.querySelector('a').href = '/runs/' + id + '/' + name;
+      }
+      repair.hidden = run.stage !== 'ready';
+      if (['ready', 'failed', 'blocked'].includes(run.stage)) return;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+  function bind(form, endpoint) {
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const buttons = document.querySelectorAll('button');
+      buttons.forEach(button => button.disabled = true);
+      status.textContent = 'Submitting…';
+      try {
+        const result = await request(endpoint(), Object.fromEntries(new FormData(form)));
+        id = result.id;
+        await monitor();
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        buttons.forEach(button => button.disabled = false);
+      }
+    });
+  }
+  bind(setup, () => '/runs');
+  bind(repair, () => '/runs/' + id + '/heal');
+  const selectedRun = new URLSearchParams(location.search).get('run');
+  if (selectedRun && /^[a-f0-9-]{36}$/.test(selectedRun)) {
+    id = selectedRun;
+    monitor().catch(error => { status.textContent = error.message; });
+  }
+</script>
+</html>
