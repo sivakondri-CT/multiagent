@@ -4,53 +4,101 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PlaywrightPRO</title>
 <style>
-  :root { font: 16px/1.5 system-ui, sans-serif; color-scheme: dark; background: #101619; color: #e5efea }
-  * { box-sizing: border-box }
-  [hidden] { display: none !important }
-  body { margin: 0 }
-  main { max-width: 1240px; margin: auto; padding: 2.75rem 1.25rem }
-  header { margin-bottom: 1.75rem }
-  header p { margin: .25rem 0 0 }
-  h1 { font-size: clamp(2rem, 5vw, 3.25rem); letter-spacing: -.055em; margin: 0 }
-  h2 { margin: 0 0 1rem; font-size: 1.125rem } p { color: #aabcb4 }
-  .workspace { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1rem; align-items: start }
-  .stack { display: grid; gap: 1rem; min-width: 0 }
-  section, form { padding: 1.25rem; background: #192226; border: 1px solid #35434a; border-radius: 12px }
+  :root { font: 16px/1.5 system-ui, sans-serif; color-scheme: dark; background: #111719; color: #e5efea }
+  body { margin: 0 } main { max-width: 960px; margin: auto; padding: 3rem 1.25rem }
+  h1 { font-size: clamp(2.5rem, 7vw, 4rem); letter-spacing: -.06em; margin: 0 }
+  h2 { margin-top: 0; font-size: 1.25rem } p { color: #aabcb4 }
+  section, form { padding: 1.5rem; background: #182125; border: 1px solid #35434a; border-radius: 12px; margin: 1.25rem 0 }
   label { display: grid; gap: .45rem; margin-bottom: 1rem }
-  input, textarea { min-width: 0; font: inherit; padding: .65rem; border-radius: 6px; border: 1px solid #526269; background: #0e161a; color: inherit }
+  input, textarea { font: inherit; padding: .65rem; border-radius: 6px; border: 1px solid #526269; background: #0e161a; color: inherit }
   textarea { min-height: 6rem; resize: vertical }
   button { font: inherit; font-weight: 700; border: 0; border-radius: 6px; padding: .65rem 1rem; cursor: pointer; background: #8deabe; color: #102019 }
   button:disabled { opacity: .5; cursor: wait } a { color: #8deabe }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 26rem; overflow: auto; background: #0e161a; border-radius: 6px; padding: 1rem }
+
+  [hidden] { display: none !important }
   :focus-visible { outline: 2px solid #8deabe; outline-offset: 3px }
-  #status { margin: 0; border-left: 3px solid #8faac0; padding: .5rem .75rem; background: #0e161a; color: #e5efea; overflow-wrap: anywhere }
-  #status[data-stage="ready"] { border-color: #8deabe }
-  #status[data-stage="failed"], #status[data-stage="blocked"] { border-color: #f9b481 }
-  #preview { display: block; width: 100%; border-radius: 6px }
+  input, textarea, select { min-width: 0; max-width: 100%; box-sizing: border-box }
+  summary { cursor: pointer }
+  .run-status, .artifact-heading, .card-actions, .run-nav {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem;
+  }
+  .run-status { margin: 1rem 0 }
+  .run-status p { margin: 0; overflow-wrap: anywhere }
+  .run-status[data-stage="ready"] p { color: #8deabe }
+  .run-status[data-stage="failed"] p, .run-status[data-stage="blocked"] p { color: #ffbf8f }
+  .run-nav { font-size: .875rem }
+  .artifact-heading { justify-content: space-between; margin-bottom: .5rem }
+  .artifact-heading h2 { margin: 0 }
+  .copy-button { padding: .35rem .65rem; border: 1px solid #526269; background: #0e161a; color: #8deabe; font-size: .875rem }
+  .copy-button:hover { background: #28353b }
+  #preview { display: block; width: 100%; height: auto; border-radius: 6px }
+  .markdown { overflow-wrap: anywhere }
+  .markdown > :last-child { margin-bottom: 0 }
+  .markdown :is(h2, h3, h4, h5, h6) { margin: 1.25rem 0 .6rem }
+  .markdown :not(pre) > code { background: #0e161a; border-radius: 4px; padding: .1rem .3rem }
+  .markdown blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 3px solid #526269 }
+  .markdown table { display: block; overflow-x: auto }
   .table-wrap { overflow-x: auto }
-  table { width: 100%; border-collapse: collapse; text-align: left; font-size: .875rem; font-variant-numeric: tabular-nums }
-  th, td { padding: .35rem .45rem; border-bottom: 1px solid #35434a; white-space: nowrap }
-  summary { margin-top: .85rem; cursor: pointer }
-  details label { margin-top: .7rem; font-size: .875rem }
-  .muted { color: #aabcb4; font-size: .875rem }
-  @media (max-width: 780px) { .workspace { grid-template-columns: 1fr } main { padding: 1.25rem .85rem } }
+  table { border-collapse: collapse; width: 100%; text-align: left; font-size: .875rem; font-variant-numeric: tabular-nums }
+  th, td { border-bottom: 1px solid #35434a; padding: .4rem }
+  #usage-table :is(th, td) { white-space: nowrap }
+  #usage-table :is(td, th):not(:first-child) { text-align: right }
+  #usage-history label { margin: .75rem 0 }
+  #history-status:empty { display: none }
+  .muted { font-size: .875rem }
 </style>
 <main>
-  <header>
-    <h1>PlaywrightPRO</h1>
-    <p>Explore a website and generate Playwright tests from verified user flows.</p>
-  </header>
-  <div class="workspace">
-  <div class="stack">
+  <h1>PlaywrightPRO</h1>
+  <p>Explore a website with Playwright MCP and turn observed user flows into tests.</p>
   <form id="setup">
     <h2>New test run</h2>
     <label>Website URL <input name="url" type="url" placeholder="https://example.com" required></label>
     <label>Test requirements <textarea name="requirements" placeholder="Verify that a guest can search for an album and open the results." maxlength="10000" required></textarea></label>
     <button>Start planning</button>
   </form>
-  <section>
+  <div id="run-status" class="run-status">
+    <p id="status" role="status" tabindex="-1">Ready to start</p>
+    <button id="retry-status" class="copy-button" type="button" hidden>Reconnect</button>
+    <a id="latest-test" href="/" hidden>Open latest saved test</a>
+  </div>
+  <nav id="run-nav" class="run-nav" aria-label="Jump to run sections" hidden>
+    <a href="#activity" hidden>Browser activity</a>
+    <a href="#plan" hidden>Test plan</a>
+    <a href="#code" hidden>Python test</a>
+    <a href="#usage" hidden>Token usage</a>
+  </nav>
+  <section id="activity" tabindex="-1" hidden>
+    <h2>Live browser activity</h2>
+    <p id="browser-action" hidden></p>
+    <p id="preview-status">Waiting for a browser snapshot…</p>
+    <img id="preview" alt="Latest browser snapshot" hidden>
+    <pre></pre>
+    <a id="video" hidden target="_blank" rel="noopener">Watch browser recording</a>
+  </section>
+  <section id="plan" tabindex="-1" hidden>
+    <div class="artifact-heading"><h2>Test plan</h2><a download>Download Markdown</a></div>
+    <div id="plan-content" class="markdown"></div>
+  </section>
+  <section id="code" tabindex="-1" hidden>
+    <div class="artifact-heading">
+      <h2>Python Playwright test</h2>
+      <div class="card-actions">
+        <button id="copy-code" class="copy-button" type="button" aria-live="polite">Copy code</button>
+        <a download>Download Python test</a>
+      </div>
+    </div>
+    <p id="code-empty" hidden></p>
+    <pre></pre>
+  </section>
+  <form id="repair" hidden>
+    <h2>Repair a failing test</h2>
+    <label>Playwright failure report <textarea name="failure" maxlength="12000" required></textarea></label>
+    <button>Run Healer</button>
+  </form>
+  <section id="usage" tabindex="-1">
     <h2>Token usage</h2>
-    <p id="usage-empty" class="muted">Usage appears after an agent finishes.</p>
+    <p id="usage-empty" class="muted" hidden>Usage appears after an agent finishes.</p>
     <div class="table-wrap" id="usage-table" hidden>
       <table aria-label="Tokens by agent attempt">
         <thead><tr><th scope="col">Attempt</th><th scope="col">Input</th><th scope="col">Cached</th><th scope="col">Output</th></tr></thead>
@@ -58,55 +106,102 @@
         <tfoot id="usage-total"></tfoot>
       </table>
     </div>
-    <p class="muted">Cached tokens are included in input. A dash means usage was unavailable.</p>
+    <p id="usage-note" class="muted" hidden>Cached tokens are included in input. A dash means usage was unavailable.</p>
     <details id="usage-history">
       <summary>Saved runs</summary>
       <label>Run <select id="saved-usage"><option value="">Current run</option></select></label>
       <p id="history-status" class="muted" role="status"></p>
     </details>
   </section>
-  </div>
-  <div class="stack">
-  <p id="status" role="status">Ready to start</p>
-  <section id="activity" hidden><h2>Live browser activity</h2>
-    <p id="browser-action" role="status"></p>
-    <p id="preview-status">Waiting for a browser snapshot…</p>
-    <img id="preview" alt="Latest browser snapshot" hidden>
-    <pre></pre>
-    <a id="video" hidden target="_blank" rel="noopener">Watch browser recording</a>
-  </section>
-  <section id="plan" hidden><h2>Test plan</h2><a download>Download Markdown</a><pre></pre></section>
-  <section id="code" hidden><h2>Python Playwright test</h2><a download>Download Python test</a><pre></pre></section>
-  <form id="repair" hidden>
-    <h2>Repair a failing test</h2>
-    <label>Playwright failure report <textarea name="failure" maxlength="12000" required></textarea></label>
-    <button>Run Healer</button>
-  </form>
-  </div>
-  </div>
 </main>
 <script type="module">
   const setup = document.querySelector('#setup');
   const repair = document.querySelector('#repair');
   const status = document.querySelector('#status');
+  const runStatus = document.querySelector('#run-status');
+  const retryStatus = document.querySelector('#retry-status');
+  const runNav = document.querySelector('#run-nav');
+  const planContent = document.querySelector('#plan-content');
+  const codeSource = document.querySelector('#code pre');
+  const codeActions = document.querySelector('#code .card-actions');
+  const codeEmpty = document.querySelector('#code-empty');
+  const copyCode = document.querySelector('#copy-code');
+  const latestTest = document.querySelector('#latest-test');
   const savedUsage = document.querySelector('#saved-usage');
   const usageKeys = ['input_tokens', 'cached_input_tokens', 'output_tokens'];
   const number = new Intl.NumberFormat();
   let history = [];
   let id;
+  let latestTestId;
+  let displayedPlan;
+  let copyFeedback;
+  let busy = false;
+  function setBusy(active) {
+    busy = active;
+    document.querySelectorAll('form button').forEach(button => { button.disabled = active; });
+    retryStatus.disabled = active;
+  }
+  copyCode.addEventListener('click', async () => {
+    clearTimeout(copyFeedback);
+    try {
+      await navigator.clipboard.writeText(codeSource.textContent);
+      copyCode.textContent = 'Copied';
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(codeSource);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+      copyCode.textContent = 'Code selected';
+    }
+    copyFeedback = setTimeout(() => { copyCode.textContent = 'Copy code'; }, 2000);
+  });
   const labels = { queued: 'Queued', planner: 'Planner is exploring the site',
     generator: 'Generator is writing the spec', healer: 'Healer is reviewing the failure',
-    ready: 'Artifacts ready', blocked: 'Browser exploration blocked', failed: 'Run failed' };
+    ready: 'Artifacts ready', blocked: 'No verified cases', failed: 'Run failed', saved: 'Saved run' };
   async function request(path, data) {
     const response = await fetch(path, data && { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error);
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result) {
+      const error = new Error(result?.error || 'The server returned an unexpected response.');
+      error.status = response.status;
+      throw error;
+    }
     return result;
   }
+  function showStatus(stage, message) {
+    if (status.textContent !== message) status.textContent = message;
+    runStatus.hidden = false;
+    runStatus.dataset.stage = stage;
+    retryStatus.hidden = true;
+  }
+  function updateRunNav() {
+    for (const link of runNav.querySelectorAll('a')) {
+      link.hidden = document.querySelector(link.hash).hidden;
+    }
+    runNav.hidden = !id;
+    latestTest.hidden = !latestTestId || latestTestId === id;
+  }
+  async function refreshLatestTest() {
+    try {
+      latestTestId = (await request('/latest-test')).id;
+      if (latestTestId) latestTest.href = '/?run=' + latestTestId + '#code';
+      updateRunNav();
+    } catch { /* The current run remains accessible without the saved-test shortcut. */ }
+  }
+  function clearRunView() {
+    for (const name of ['plan', 'code', 'repair', 'activity']) document.getElementById(name).hidden = true;
+    repair.reset();
+    clearTimeout(copyFeedback);
+    copyCode.textContent = 'Copy code';
+    currentUsage = [];
+    renderUsage(currentUsage);
+    updateRunNav();
+  }
   function renderUsage(attempts) {
-    document.querySelector('#usage-empty').hidden = attempts.length > 0;
+    document.querySelector('#usage-empty').hidden = attempts.length > 0 || !id;
     document.querySelector('#usage-table').hidden = attempts.length === 0;
+    document.querySelector('#usage-note').hidden = attempts.length === 0;
     function row(label, values) {
       const element = document.createElement('tr');
       const name = document.createElement('th');
@@ -161,64 +256,103 @@
   async function monitor() {
     for (;;) {
       const run = await request('/runs/' + id);
-      status.textContent = labels[run.stage] + (run.error ? ' · ' + run.error : '');
-      status.dataset.stage = run.stage;
+      showStatus(run.stage, labels[run.stage] + (run.error ? ' · ' + run.error : ''));
       currentUsage = run.usage;
       if (!savedUsage.value) renderUsage(currentUsage);
       const activity = document.querySelector('#activity');
       activity.hidden = false;
       const preview = document.querySelector('#preview');
+      const browsing = ['planner', 'healer'].includes(run.stage);
       preview.hidden = !run.previewVersion;
       document.querySelector('#preview-status').textContent = run.previewVersion
-        ? 'Latest browser snapshot' : 'Waiting for a browser snapshot…';
+        ? 'Latest browser snapshot'
+        : browsing ? 'Waiting for a browser snapshot…' : 'No browser snapshot was saved.';
       if (run.previewVersion) {
         const url = '/runs/' + id + '/preview?v=' + run.previewVersion;
         if (preview.getAttribute('src') !== url) preview.src = url;
       }
       const latest = run.activity.at(-1);
-      const browsing = ['planner', 'healer'].includes(run.stage);
-      document.querySelector('#browser-action').textContent = browsing && latest?.role === run.stage && latest.active
-        ? 'Running browser action: ' + latest.action
-        : browsing ? 'Waiting for the next browser action…' : labels[run.stage];
+      const browserAction = document.querySelector('#browser-action');
+      const activeAction = browsing && latest?.role === run.stage && latest.active;
+      browserAction.hidden = !activeAction;
+      browserAction.textContent = activeAction ? 'Running browser action: ' + latest.action : '';
       activity.querySelector('pre').textContent = run.activity.map(event =>
         [event.role, event.action, event.status, event.detail].filter(Boolean).join(' · ')
-      ).reverse().join('\n') || 'Waiting for browser tool events…';
+      ).reverse().join('\n') || (browsing ? 'Waiting for browser tool events…' : '');
+      activity.querySelector('pre').hidden = !browsing && run.activity.length === 0;
       const video = document.querySelector('#video');
       video.hidden = !run.hasVideo;
       video.href = '/runs/' + id + '/video';
-      for (const name of ['plan', 'code']) {
-        const panel = document.getElementById(name);
-        panel.hidden = !run[name];
-        panel.querySelector('pre').textContent = run[name] || '';
-        panel.querySelector('a').href = '/runs/' + id + '/' + name;
+      document.querySelector('#plan').hidden = !run.planHtml;
+      if (displayedPlan !== run.planHtml) {
+        displayedPlan = run.planHtml;
+        // The server renders Markdown with raw HTML and image syntax disabled.
+        planContent.innerHTML = run.planHtml || '';
       }
-      repair.hidden = run.stage !== 'ready';
-      if (['ready', 'failed', 'blocked'].includes(run.stage)) {
-        if (document.querySelector('#usage-history').open) await loadHistory();
+      document.querySelector('#plan a').href = '/runs/' + id + '/plan';
+      document.querySelector('#code').hidden = false;
+      codeActions.hidden = codeSource.hidden = !run.code;
+      codeEmpty.hidden = Boolean(run.code);
+      if (!run.code) {
+        codeEmpty.textContent = ({
+          blocked: 'No Python test was generated. The Planner did not verify any requested cases.',
+          failed: 'This run failed before a Python test was saved.',
+          saved: 'This run has a saved plan but no Python test.',
+        })[run.stage] || 'Python code will appear here after generation.';
+      }
+      if (codeSource.textContent !== (run.code || '')) codeSource.textContent = run.code || '';
+      document.querySelector('#code a').href = '/runs/' + id + '/code';
+      repair.hidden = !run.code || !['ready', 'failed'].includes(run.stage);
+      updateRunNav();
+      if (['ready', 'failed', 'blocked', 'saved'].includes(run.stage)) {
+        if (run.stage !== 'saved') refreshLatestTest();
+        if (document.querySelector('#usage-history').open) loadHistory();
         return;
       }
       await new Promise(resolve => setTimeout(resolve, 500));
     }
   }
+  async function watchRun() {
+    setBusy(true);
+    try {
+      await monitor();
+    } catch (error) {
+      const missing = error.status === 404;
+      showStatus('failed', missing
+        ? 'This run is no longer available. Start a new test run below.'
+        : 'Could not refresh the run. Reconnect to check its progress.');
+      if (missing) {
+        id = undefined;
+        window.history.replaceState(null, '', '/');
+        clearRunView();
+      } else {
+        retryStatus.hidden = false;
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  retryStatus.addEventListener('click', watchRun);
   function bind(form, endpoint) {
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      const buttons = document.querySelectorAll('button');
-      buttons.forEach(button => button.disabled = true);
-      status.textContent = 'Submitting…';
-      status.dataset.stage = 'queued';
-      savedUsage.value = '';
-      if (form === setup) renderUsage([]);
+      if (busy) return;
+      setBusy(true);
+      showStatus('queued', form === setup ? 'Starting test run…' : 'Starting repair…');
       try {
         const result = await request(endpoint(), Object.fromEntries(new FormData(form)));
         id = result.id;
+        savedUsage.value = '';
         window.history.replaceState(null, '', '?run=' + id);
-        await monitor();
+        if (form === setup) {
+          clearRunView();
+        }
+        status.focus();
+        await watchRun();
       } catch (error) {
-        status.textContent = error.message;
-        status.dataset.stage = 'failed';
+        showStatus('failed', error.message);
       } finally {
-        buttons.forEach(button => button.disabled = false);
+        setBusy(false);
       }
     });
   }
@@ -227,7 +361,10 @@
   const selectedRun = new URLSearchParams(location.search).get('run');
   if (selectedRun && /^[a-f0-9-]{36}$/.test(selectedRun)) {
     id = selectedRun;
-    monitor().catch(error => { status.textContent = error.message; });
+    watchRun().then(() => {
+      if (location.hash === '#code') document.querySelector('#code').scrollIntoView();
+    });
   }
+  refreshLatestTest();
 </script>
 </html>

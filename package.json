@@ -8,7 +8,8 @@
     "browser": "node --input-type=module -e \"import {createRequire} from 'node:module'; import {execFileSync} from 'node:child_process'; import {dirname,join} from 'node:path'; const resolve = createRequire(createRequire(import.meta.url).resolve('@playwright/mcp')); const cli = join(dirname(resolve.resolve('playwright/package.json')),'cli.js'); execFileSync(process.execPath,[cli,'install','chromium'],{stdio:'inherit'});\""
   },
   "dependencies": {
+    "@playwright/mcp": "^0.0.68",
     "@playwright/test": "^1.58.0",
-    "@playwright/mcp": "^0.0.68"
+    "markdown-it": "^15.0.3"
   }
 }

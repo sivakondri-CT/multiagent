@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import markdownIt from 'markdown-it';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const runs = new Map();
@@ -12,6 +13,19 @@ const port = Number(process.env.PLAYWRIGHT_PRO_PORT || 4173);
 const liveBrowser = process.env.PLAYWRIGHT_PRO_LIVE === '1';
 const browserExecutable = process.env.PLAYWRIGHT_PRO_BROWSER_PATH;
 const usageKeys = ['input_tokens', 'cached_input_tokens', 'output_tokens'];
+const markdown = markdownIt({ html: false }).disable('image');
+const renderLink = markdown.renderer.rules.link_open;
+markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+  const link = tokens[index];
+  if (link.attrGet('href') === 'preview.png') {
+    link.attrSet('href', '/runs/' + env.runId + '/preview');
+  }
+  link.attrSet('target', '_blank');
+  link.attrSet('rel', 'noopener noreferrer');
+  return renderLink
+    ? renderLink(tokens, index, options, env, renderer)
+    : renderer.renderToken(tokens, index, options);
+};
 
 function command(program, args, cwd, input, onEvent) {
   return new Promise((resolve, reject) => {
@@ -47,6 +61,28 @@ async function usageHistory() {
     return raw && JSON.parse(raw);
   }));
   return records.filter(Boolean).sort((a, b) => b.attempts.at(-1).finishedAt.localeCompare(a.attempts.at(-1).finishedAt));
+}
+
+async function readSavedRun(id) {
+  const directory = join(root, 'runs', id);
+  const [plan, code, usage] = await Promise.all([ 'test-plan.md', testFilename, 'usage.json' ]
+    .map(filename => readFile(join(directory, filename), 'utf8').catch(() => null)));
+  if (!plan && !code) return null;
+  return { directory, stage: 'saved', plan, code, activity: [],
+    planHtml: plan ? markdown.render(plan, { runId: id }) : null,
+    usage: usage ? JSON.parse(usage).attempts : [] };
+}
+
+async function latestSavedTest() {
+  const directory = join(root, 'runs');
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+  const validId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  const files = await Promise.all(entries.filter(entry => entry.isDirectory() && validId.test(entry.name))
+    .map(async ({ name }) => {
+      const file = await stat(join(directory, name, testFilename)).catch(() => null);
+      return file?.isFile() ? { id: name, modified: file.mtimeMs } : null;
+    }));
+  return files.filter(Boolean).sort((a, b) => b.modified - a.modified)[0]?.id ?? null;
 }
 
 async function recordUsage(run, attempt) {
@@ -138,6 +174,7 @@ Write "None" if no case was verified. Put all unobserved steps in the second sec
 Keep Verified cases under 4000 characters.
 Requirements: ${JSON.stringify(requirements)}`, true);
   await writeFile(join(run.directory, 'test-plan.md'), run.plan);
+  run.planHtml = markdown.render(run.plan, { runId: run.id });
   const verified = run.plan.match(/^## Verified cases[ \t]*\r?\n([\s\S]*?)(?=^## |(?![\s\S]))/mi)?.[1].trim();
   if (!run.navigated || !verified || /^none[.!]?$/i.test(verified)) {
     run.stage = 'blocked';
@@ -188,6 +225,9 @@ createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/usage') {
       return send(res, 200, await usageHistory());
     }
+    if (req.method === 'GET' && path === '/latest-test') {
+      return send(res, 200, { id: await latestSavedTest() });
+    }
     if (req.method === 'POST' && req.url === '/runs') {
       const { url, requirements } = await body(req);
       const target = new URL(url);
@@ -202,10 +242,11 @@ createServer(async (req, res) => {
       start(run, workflow(run, requirements));
       return send(res, 202, { id });
     }
-    const match = /^\/runs\/([a-f0-9-]+)(?:\/(plan|code|heal|video|preview))?$/.exec(path);
-    const run = match && runs.get(match[1]);
+    const match = /^\/runs\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\/(plan|code|heal|video|preview))?$/.exec(path);
+    if (!match) return send(res, 404, { error: 'Run not found.' });
+    const [, id, action] = match;
+    const run = runs.get(id) ?? (req.method === 'GET' ? await readSavedRun(id) : null);
     if (!run) return send(res, 404, { error: 'Run not found.' });
-    const action = match[2];
     const previewPath = join(run.directory, 'preview.png');
     if (req.method === 'GET' && action === 'preview') {
       const preview = await readFile(previewPath).catch(() => null);
@@ -221,7 +262,8 @@ createServer(async (req, res) => {
     }
     if (req.method === 'POST' && action === 'heal') {
       const { failure } = await body(req);
-      if (run.stage !== 'ready' || typeof failure !== 'string' || !failure.trim()) {
+      if (!run.code || !['ready', 'failed'].includes(run.stage) ||
+          typeof failure !== 'string' || !failure.trim()) {
         throw new Error('A generated spec and a Playwright failure report are required.');
       }
       run.error = null;
@@ -243,9 +285,9 @@ Spec: ${run.code}`, true);
         { 'Content-Disposition': 'attachment; filename="' + filename + '"' });
     }
     if (req.method === 'GET' && !action) {
-      const { stage, plan, code, error, activity, usage } = run;
+      const { stage, plan, planHtml, code, error, activity, usage } = run;
       const preview = await stat(previewPath).catch(() => null);
-      return send(res, 200, { stage, plan, code, error, activity, usage, hasVideo: Boolean(video),
+      return send(res, 200, { stage, plan, planHtml, code, error, activity, usage, hasVideo: Boolean(video),
         previewVersion: preview?.mtimeMs });
     }
     return send(res, 404, { error: 'Artifact not found.' });
