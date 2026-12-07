@@ -4,32 +4,74 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PlaywrightPRO</title>
 <style>
-  :root { font: 16px/1.5 system-ui, sans-serif; color-scheme: dark; background: #111719; color: #e5efea }
-  body { margin: 0 } main { max-width: 960px; margin: auto; padding: 3rem 1.25rem }
-  h1 { font-size: clamp(2.5rem, 7vw, 4rem); letter-spacing: -.06em; margin: 0 }
-  h2 { margin-top: 0; font-size: 1.25rem } p { color: #aabcb4 }
-  section, form { padding: 1.5rem; background: #182125; border: 1px solid #35434a; border-radius: 12px; margin: 1.25rem 0 }
+  :root { font: 16px/1.5 system-ui, sans-serif; color-scheme: dark; background: #101619; color: #e5efea }
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body { margin: 0 }
+  main { max-width: 1240px; margin: auto; padding: 2.75rem 1.25rem }
+  header { margin-bottom: 1.75rem }
+  header p { margin: .25rem 0 0 }
+  h1 { font-size: clamp(2rem, 5vw, 3.25rem); letter-spacing: -.055em; margin: 0 }
+  h2 { margin: 0 0 1rem; font-size: 1.125rem } p { color: #aabcb4 }
+  .workspace { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1rem; align-items: start }
+  .stack { display: grid; gap: 1rem; min-width: 0 }
+  section, form { padding: 1.25rem; background: #192226; border: 1px solid #35434a; border-radius: 12px }
   label { display: grid; gap: .45rem; margin-bottom: 1rem }
-  input, textarea { font: inherit; padding: .65rem; border-radius: 6px; border: 1px solid #526269; background: #0e161a; color: inherit }
+  input, textarea { min-width: 0; font: inherit; padding: .65rem; border-radius: 6px; border: 1px solid #526269; background: #0e161a; color: inherit }
   textarea { min-height: 6rem; resize: vertical }
   button { font: inherit; font-weight: 700; border: 0; border-radius: 6px; padding: .65rem 1rem; cursor: pointer; background: #8deabe; color: #102019 }
   button:disabled { opacity: .5; cursor: wait } a { color: #8deabe }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 26rem; overflow: auto; background: #0e161a; border-radius: 6px; padding: 1rem }
+  :focus-visible { outline: 2px solid #8deabe; outline-offset: 3px }
+  #status { margin: 0; border-left: 3px solid #8faac0; padding: .5rem .75rem; background: #0e161a; color: #e5efea; overflow-wrap: anywhere }
+  #status[data-stage="ready"] { border-color: #8deabe }
+  #status[data-stage="failed"], #status[data-stage="blocked"] { border-color: #f9b481 }
+  #preview { display: block; width: 100%; border-radius: 6px }
+  .table-wrap { overflow-x: auto }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-size: .875rem; font-variant-numeric: tabular-nums }
+  th, td { padding: .35rem .45rem; border-bottom: 1px solid #35434a; white-space: nowrap }
+  summary { margin-top: .85rem; cursor: pointer }
+  details label { margin-top: .7rem; font-size: .875rem }
+  .muted { color: #aabcb4; font-size: .875rem }
+  @media (max-width: 780px) { .workspace { grid-template-columns: 1fr } main { padding: 1.25rem .85rem } }
 </style>
 <main>
-  <h1>PlaywrightPRO</h1>
-  <p>Explore a website with Playwright MCP and turn observed user flows into tests.</p>
+  <header>
+    <h1>PlaywrightPRO</h1>
+    <p>Explore a website and generate Playwright tests from verified user flows.</p>
+  </header>
+  <div class="workspace">
+  <div class="stack">
   <form id="setup">
     <h2>New test run</h2>
     <label>Website URL <input name="url" type="url" placeholder="https://example.com" required></label>
     <label>Test requirements <textarea name="requirements" placeholder="Verify that a guest can search for an album and open the results." maxlength="10000" required></textarea></label>
     <button>Start planning</button>
   </form>
+  <section>
+    <h2>Token usage</h2>
+    <p id="usage-empty" class="muted">Usage appears after an agent finishes.</p>
+    <div class="table-wrap" id="usage-table" hidden>
+      <table aria-label="Tokens by agent attempt">
+        <thead><tr><th scope="col">Attempt</th><th scope="col">Input</th><th scope="col">Cached</th><th scope="col">Output</th></tr></thead>
+        <tbody id="usage-rows"></tbody>
+        <tfoot id="usage-total"></tfoot>
+      </table>
+    </div>
+    <p class="muted">Cached tokens are included in input. A dash means usage was unavailable.</p>
+    <details id="usage-history">
+      <summary>Saved runs</summary>
+      <label>Run <select id="saved-usage"><option value="">Current run</option></select></label>
+      <p id="history-status" class="muted" role="status"></p>
+    </details>
+  </section>
+  </div>
+  <div class="stack">
   <p id="status" role="status">Ready to start</p>
   <section id="activity" hidden><h2>Live browser activity</h2>
     <p id="browser-action" role="status"></p>
     <p id="preview-status">Waiting for a browser snapshot…</p>
-    <img id="preview" alt="Latest browser snapshot" style="width: 100%; height: auto" hidden>
+    <img id="preview" alt="Latest browser snapshot" hidden>
     <pre></pre>
     <a id="video" hidden target="_blank" rel="noopener">Watch browser recording</a>
   </section>
@@ -40,11 +82,17 @@
     <label>Playwright failure report <textarea name="failure" maxlength="12000" required></textarea></label>
     <button>Run Healer</button>
   </form>
+  </div>
+  </div>
 </main>
 <script type="module">
   const setup = document.querySelector('#setup');
   const repair = document.querySelector('#repair');
   const status = document.querySelector('#status');
+  const savedUsage = document.querySelector('#saved-usage');
+  const usageKeys = ['input_tokens', 'cached_input_tokens', 'output_tokens'];
+  const number = new Intl.NumberFormat();
+  let history = [];
   let id;
   const labels = { queued: 'Queued', planner: 'Planner is exploring the site',
     generator: 'Generator is writing the spec', healer: 'Healer is reviewing the failure',
@@ -56,10 +104,67 @@
     if (!response.ok) throw new Error(result.error);
     return result;
   }
+  function renderUsage(attempts) {
+    document.querySelector('#usage-empty').hidden = attempts.length > 0;
+    document.querySelector('#usage-table').hidden = attempts.length === 0;
+    function row(label, values) {
+      const element = document.createElement('tr');
+      const name = document.createElement('th');
+      name.scope = 'row';
+      name.textContent = label;
+      element.append(name);
+      for (const value of values) {
+        const cell = document.createElement('td');
+        cell.textContent = value == null ? '—' : number.format(value);
+        element.append(cell);
+      }
+      return element;
+    }
+    const counts = new Map();
+    document.querySelector('#usage-rows').replaceChildren(...attempts.map(({ role, status, tokens }) => {
+      const count = (counts.get(role) || 0) + 1;
+      counts.set(role, count);
+      const label = role[0].toUpperCase() + role.slice(1) + (count > 1 ? ' ' + count : '');
+      return row(label + (status === 'failed' ? ' (failed)' : ''), usageKeys.map(key => tokens?.[key]));
+    }));
+    const hasUnknown = attempts.some(attempt => usageKeys.some(key => attempt.tokens?.[key] == null));
+    const totals = usageKeys.map(key => {
+      const known = attempts.map(attempt => attempt.tokens?.[key]).filter(value => value != null);
+      return known.length ? known.reduce((sum, value) => sum + value, 0) : null;
+    });
+    document.querySelector('#usage-total').replaceChildren(row(hasUnknown ? 'Known total' : 'Total', totals));
+  }
+  async function loadHistory() {
+    const message = document.querySelector('#history-status');
+    try {
+      history = await request('/usage');
+      const options = history.map(run => new Option(
+        new Date(run.attempts.at(-1).finishedAt).toLocaleString() + ' · ' + run.id.slice(0, 8), run.id
+      ));
+      const selected = savedUsage.value;
+      savedUsage.replaceChildren(new Option('Current run', ''), ...options);
+      if (history.some(run => run.id === selected)) savedUsage.value = selected;
+      renderUsage(history.find(run => run.id === savedUsage.value)?.attempts || currentUsage);
+      message.textContent = options.length ? '' : 'No saved usage yet.';
+    } catch (error) {
+      message.textContent = 'Saved usage could not load: ' + error.message;
+    }
+  }
+  document.querySelector('#usage-history').addEventListener('toggle', event => {
+    if (event.currentTarget.open) loadHistory();
+  });
+  savedUsage.addEventListener('change', () => {
+    const saved = history.find(run => run.id === savedUsage.value);
+    renderUsage(saved?.attempts || currentUsage);
+  });
+  let currentUsage = [];
   async function monitor() {
     for (;;) {
       const run = await request('/runs/' + id);
       status.textContent = labels[run.stage] + (run.error ? ' · ' + run.error : '');
+      status.dataset.stage = run.stage;
+      currentUsage = run.usage;
+      if (!savedUsage.value) renderUsage(currentUsage);
       const activity = document.querySelector('#activity');
       activity.hidden = false;
       const preview = document.querySelector('#preview');
@@ -88,7 +193,10 @@
         panel.querySelector('a').href = '/runs/' + id + '/' + name;
       }
       repair.hidden = run.stage !== 'ready';
-      if (['ready', 'failed', 'blocked'].includes(run.stage)) return;
+      if (['ready', 'failed', 'blocked'].includes(run.stage)) {
+        if (document.querySelector('#usage-history').open) await loadHistory();
+        return;
+      }
       await new Promise(resolve => setTimeout(resolve, 500));
     }
   }
@@ -98,12 +206,17 @@
       const buttons = document.querySelectorAll('button');
       buttons.forEach(button => button.disabled = true);
       status.textContent = 'Submitting…';
+      status.dataset.stage = 'queued';
+      savedUsage.value = '';
+      if (form === setup) renderUsage([]);
       try {
         const result = await request(endpoint(), Object.fromEntries(new FormData(form)));
         id = result.id;
+        window.history.replaceState(null, '', '?run=' + id);
         await monitor();
       } catch (error) {
         status.textContent = error.message;
+        status.dataset.stage = 'failed';
       } finally {
         buttons.forEach(button => button.disabled = false);
       }

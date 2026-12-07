@@ -7,7 +7,6 @@ cd PlaywrightPRO
 codex login status
 npm install
 npm run browser
-npm run agents
 npm start
 ```
 
@@ -20,12 +19,16 @@ The Browser activity panel shows Playwright MCP calls as they happen. When MCP s
 | Stage | Input | Output |
 | --- | --- | --- |
 | Planner | HTTP or HTTPS URL and requirements | Markdown with observed UI evidence and coverage gaps |
-| Generator | URL and bounded plan excerpt | Downloadable Python Playwright pytest module |
+| Generator | URL and verified cases with locator evidence | Downloadable Python Playwright pytest module |
 | Healer | Current spec and pasted Playwright failure | Revised spec for another verification run |
 
-The server looks for workspace role definitions produced by Playwright's Codex initializer and adds its stage-specific instructions. Planner and Healer have an isolated headless Playwright MCP browser. Generator receives the plan rather than replaying exploration. The model still sees browser tool responses within the browser-enabled stages.
+The server sends concise, stage-specific prompts. Planner and Healer use isolated Playwright MCP browsers. Generator receives the verified cases and locator evidence, and the workbench skips generation when the Planner verifies no cases.
 
 Downloads are saved under `runs/<id>/`. The UI tracks runs for the lifetime of the server. In your Python environment, run `python -m pip install pytest-playwright` and `python -m playwright install chromium` once. After reviewing the generated test, run `python -m pytest runs/<id>/test_generated.py --headed` from this directory. Paste a failure back into the workbench for a repair attempt. This version uses guest flows and operator-run validation.
+
+The Token usage panel shows reported input, cached input, and output counts for each agent attempt. Cached input is included in input. Select a saved run to view usage after a restart. Usage is stored locally in `runs/<id>/usage.json`.
+
+Standalone Python scripts are under `generated/`. Run one from the repository root with a Python environment that has Playwright installed, for example `python generated/flipkart_iphone.py`.
 
 The neighboring YouTube and browser clients separate named actions and browser lifecycle from reporting, and the Teams, Zoom, VLC, and Ookla scripts also keep run diagnostics separate from their application-specific actions. PlaywrightPRO applies that convention through stage-specific prompts, bounded worker runtime, and per-run artifacts.
 
