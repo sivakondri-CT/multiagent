@@ -4,69 +4,146 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PlaywrightPRO</title>
 <style>
-  :root { font: 16px/1.5 system-ui, sans-serif; color-scheme: dark; background: #111719; color: #e5efea }
+  :root { font: 16px/1.5 system-ui, sans-serif; color-scheme: dark; background: #111719; color: #e5efea;
+    --panel: #182125; --line: #35434a; --field: #0e161a; --border: #526269; --muted: #aabcb4; --ok: #8deabe; --warn: #ffbf8f }
   body { margin: 0 } main { max-width: 960px; margin: auto; padding: 3rem 1.25rem }
   h1 { font-size: clamp(2.5rem, 7vw, 4rem); letter-spacing: -.06em; margin: 0 }
-  h2 { margin-top: 0; font-size: 1.25rem } p { color: #aabcb4 }
-  section, form { padding: 1.5rem; background: #182125; border: 1px solid #35434a; border-radius: 12px; margin: 1.25rem 0 }
+  h2 { margin-top: 0; font-size: 1.25rem } p { color: var(--muted) }
+  section, form { padding: 1.5rem; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin: 1.25rem 0 }
   label { display: grid; gap: .45rem; margin-bottom: 1rem }
-  input, textarea { font: inherit; padding: .65rem; border-radius: 6px; border: 1px solid #526269; background: #0e161a; color: inherit }
+  input, textarea, select { font: inherit; padding: .65rem; border-radius: 6px; border: 1px solid var(--border); background: var(--field); color: inherit }
   textarea { min-height: 6rem; resize: vertical }
-  button { font: inherit; font-weight: 700; border: 0; border-radius: 6px; padding: .65rem 1rem; cursor: pointer; background: #8deabe; color: #102019 }
-  button:disabled { opacity: .5; cursor: wait } a { color: #8deabe }
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 26rem; overflow: auto; background: #0e161a; border-radius: 6px; padding: 1rem }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 6px; padding: .65rem 1rem; cursor: pointer; background: var(--ok); color: #102019 }
+  button:disabled { opacity: .5; cursor: not-allowed } a { color: var(--ok) }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 26rem; overflow: auto; background: var(--field); border-radius: 6px; padding: 1rem }
 
   [hidden] { display: none !important }
-  :focus-visible { outline: 2px solid #8deabe; outline-offset: 3px }
+  :focus-visible { outline: 2px solid var(--ok); outline-offset: 3px }
   input, textarea, select { min-width: 0; max-width: 100%; box-sizing: border-box }
   summary { cursor: pointer }
-  .run-status, .artifact-heading, .card-actions, .run-nav {
+  .run-status, .artifact-heading, .card-actions, .run-nav, .field-hint {
     display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .85rem;
   }
   .run-status { margin: 1rem 0 }
   .run-status p { margin: 0; overflow-wrap: anywhere }
-  .run-status[data-stage="ready"] p { color: #8deabe }
-  .run-status[data-stage="failed"] p, .run-status[data-stage="blocked"] p { color: #ffbf8f }
+  .run-status[data-stage="ready"] p { color: var(--ok) }
+  .run-status:is([data-stage="failed"], [data-stage="blocked"], [data-stage="unverified"], [data-stage="cancelled"]) p { color: var(--warn) }
   .run-nav { font-size: .875rem }
   .artifact-heading { justify-content: space-between; margin-bottom: .5rem }
   .artifact-heading h2 { margin: 0 }
-  .copy-button { padding: .35rem .65rem; border: 1px solid #526269; background: #0e161a; color: #8deabe; font-size: .875rem }
-  .copy-button:hover { background: #28353b }
+  .copy-button { padding: .35rem .65rem; border: 1px solid var(--border); background: var(--field); color: var(--ok); font-size: .875rem }
+  .copy-button:hover:not(:disabled) { background: #28353b }
+  .danger { color: var(--warn); border-color: #7a5a45 }
   #preview { display: block; width: 100%; height: auto; border-radius: 6px }
   .markdown { overflow-wrap: anywhere }
   .markdown > :last-child { margin-bottom: 0 }
   .markdown :is(h2, h3, h4, h5, h6) { margin: 1.25rem 0 .6rem }
-  .markdown :not(pre) > code { background: #0e161a; border-radius: 4px; padding: .1rem .3rem }
-  .markdown blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 3px solid #526269 }
+  .markdown :not(pre) > code { background: var(--field); border-radius: 4px; padding: .1rem .3rem }
+  .markdown blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 3px solid var(--border) }
   .markdown table { display: block; overflow-x: auto }
-  .table-wrap { overflow-x: auto }
-  table { border-collapse: collapse; width: 100%; text-align: left; font-size: .875rem; font-variant-numeric: tabular-nums }
-  th, td { border-bottom: 1px solid #35434a; padding: .4rem }
-  #usage-table :is(th, td) { white-space: nowrap }
-  #usage-table :is(td, th):not(:first-child) { text-align: right }
-  #usage-history label { margin: .75rem 0 }
-  #history-status:empty { display: none }
   .muted { font-size: .875rem }
+  .field-hint { justify-content: space-between; margin: -.6rem 0 1rem; font-size: .8rem; color: var(--muted) }
+  kbd { font: .75rem ui-monospace, monospace; border: 1px solid var(--border); border-radius: 4px; padding: 0 .3rem }
+  .provider-status { margin: -.25rem 0 1rem }
+  .provider-status p { margin: .25rem 0 }
+  .checks { list-style: none; padding: 0; margin: .5rem 0; font-size: .875rem }
+  .checks li { padding: .15rem 0; overflow-wrap: anywhere }
+  .checks [data-status="passed"]::before { content: "✓ "; color: var(--ok) }
+  .checks [data-status="failed"]::before { content: "✕ "; color: var(--warn) }
+  .checks [data-status="skipped"]::before { content: "– "; color: var(--muted) }
+  .checks [data-status="failed"] { color: var(--warn) }
+  .review { color: var(--warn) }
+
+  /* Pipeline stepper */
+  .pipeline { list-style: none; display: grid; grid-template-columns: repeat(5, 1fr); gap: .5rem; padding: 0; margin: 0 0 1rem; counter-reset: step }
+  .pipeline li { position: relative; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: .875rem; color: var(--muted); counter-increment: step }
+  .pipeline li::before { content: counter(step); display: inline-grid; place-items: center; width: 1.3rem; height: 1.3rem; margin-right: .4rem; border-radius: 50%; border: 1px solid var(--border); font-size: .75rem }
+  .pipeline li small { display: block; margin-top: .2rem; font-size: .75rem; min-height: 1.1em }
+  .pipeline [data-state="active"] { border-color: var(--ok); color: #e5efea; animation: pulse 1.6s ease-in-out infinite }
+  .pipeline [data-state="done"] { color: #e5efea } .pipeline [data-state="done"]::before { content: "✓"; background: var(--ok); color: #102019; border-color: var(--ok) }
+  .pipeline [data-state="failed"] { border-color: #7a5a45; color: var(--warn) } .pipeline [data-state="failed"]::before { content: "✕"; border-color: var(--warn) }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 4px rgba(141, 234, 190, .15) } }
+  @media (prefers-reduced-motion: reduce) { .pipeline [data-state="active"] { animation: none } }
+  @media (max-width: 640px) { .pipeline { grid-template-columns: 1fr 1fr } }
+
+  /* Status chips, test rows, history */
+  .chip { display: inline-block; padding: .05rem .5rem; border-radius: 999px; font-size: .75rem; font-weight: 700; border: 1px solid var(--border); color: var(--muted) }
+  .chip:is([data-status="passed"], [data-status="ready"]) { color: var(--ok); border-color: #3f7a62 }
+  .chip:is([data-status="failed"], [data-status="error"], [data-status="unverified"], [data-status="blocked"], [data-status="cancelled"]) { color: var(--warn); border-color: #7a5a45 }
+  .rows { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem }
+  .rows details, .rows .row { border: 1px solid var(--line); border-radius: 8px; padding: .55rem .75rem; background: var(--field) }
+  .rows summary { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center }
+  .rows summary .name { font: .875rem ui-monospace, monospace; overflow-wrap: anywhere }
+  .rows summary .meta { margin-left: auto; font-size: .8rem; color: var(--muted) }
+  .rows img { max-width: 100%; border-radius: 6px; margin-top: .5rem }
+  .history-list { max-height: 22rem; overflow: auto }
+  .history-list a { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; text-decoration: none; color: inherit }
+  .history-list a:hover .url, .history-list [aria-current] .url { color: var(--ok) }
+  .history-list .url { overflow-wrap: anywhere; font-size: .9rem }
+
+  /* Code view */
+  .code { counter-reset: line; padding-left: 0; font: .85rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre }
+  /* Lines are inline-blocks joined by newline text, so copying the code keeps its line breaks and no blank lines appear. */
+  .code .ln { display: inline-block; width: 100%; box-sizing: border-box; padding-right: 1rem; white-space: pre-wrap; overflow-wrap: anywhere }
+  .code .ln::before { content: attr(data-n); display: inline-block; width: 3ch; margin-right: 1rem; padding-left: .5rem; text-align: right; color: #5d7179; user-select: none }
+  .code .ln.hot { background: rgba(255, 191, 143, .12); box-shadow: inset 3px 0 var(--warn) }
+  .tok-k { color: #8deabe } .tok-s { color: #f2d49b } .tok-c { color: #6f858d; font-style: italic } .tok-n { color: #ffbf8f } .tok-f { color: #9fd3ff }
+  .diff .add { color: var(--ok); background: rgba(141, 234, 190, .08) } .diff .del { color: var(--warn); background: rgba(255, 191, 143, .08) }
+  .diff .same { color: #6f858d }
+  .version-note { display: flex; gap: .75rem; align-items: center; font-size: .875rem; color: var(--warn) }
+
+  /* Toasts */
+  .toasts { position: fixed; right: 1rem; bottom: 1rem; display: grid; gap: .5rem; z-index: 10; max-width: min(24rem, calc(100vw - 2rem)) }
+  .toast { padding: .7rem 1rem; border-radius: 8px; background: #1f2b30; border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); font-size: .9rem }
+  .toast[data-kind="ok"] { border-color: #3f7a62 } .toast[data-kind="warn"] { border-color: #7a5a45 }
 </style>
 <main>
   <h1>PlaywrightPRO</h1>
-  <p>Explore a website with Playwright MCP and turn observed user flows into tests.</p>
+  <p>Explore a website with Playwright MCP, turn observed user flows into tests, and verify them with pytest.</p>
   <form id="setup">
     <h2>New test run</h2>
     <label>Website URL <input name="url" type="url" placeholder="https://example.com" required></label>
     <label>Test requirements <textarea name="requirements" placeholder="Verify that a guest can search for an album and open the results." maxlength="10000" required></textarea></label>
-    <button>Start planning</button>
+    <div class="field-hint"><span><kbd>Ctrl</kbd> + <kbd>Enter</kbd> starts the run</span><span id="requirements-count">0 / 10,000</span></div>
+    <label>Model provider
+      <select name="provider" id="provider">
+        <option value="codex">Codex · ChatGPT sign-in</option>
+        <option value="vllm">vLLM · your server</option>
+      </select>
+    </label>
+    <div class="provider-status" aria-live="polite">
+      <p id="provider-summary" class="muted">Checking providers…</p>
+      <ul id="vllm-checks" class="checks" hidden></ul>
+      <button id="check-vllm" class="copy-button" type="button" hidden>Check vLLM</button>
+    </div>
+    <button id="start-run">Start planning</button>
   </form>
+  <section id="history">
+    <details id="history-details">
+      <summary><h2 style="display:inline">Recent runs</h2> <span id="history-count" class="muted"></span></summary>
+      <label style="margin-top:1rem">Filter <input id="history-filter" type="search" placeholder="URL, stage or provider"></label>
+      <ul id="history-list" class="rows history-list"></ul>
+    </details>
+  </section>
   <div id="run-status" class="run-status">
     <p id="status" role="status" tabindex="-1">Ready to start</p>
+    <button id="cancel-run" class="copy-button danger" type="button" hidden>Cancel run</button>
     <button id="retry-status" class="copy-button" type="button" hidden>Reconnect</button>
     <a id="latest-test" href="/" hidden>Open latest saved test</a>
   </div>
+  <ol id="pipeline" class="pipeline" aria-label="Run progress" hidden>
+    <li data-step="planner">Planner<small></small></li>
+    <li data-step="generator">Generator<small></small></li>
+    <li data-step="tester">Tester<small></small></li>
+    <li data-step="healer">Healer<small></small></li>
+    <li data-step="verified">Verified<small></small></li>
+  </ol>
   <nav id="run-nav" class="run-nav" aria-label="Jump to run sections" hidden>
     <a href="#activity" hidden>Browser activity</a>
     <a href="#plan" hidden>Test plan</a>
+    <a href="#results" hidden>Test results</a>
     <a href="#code" hidden>Python test</a>
-    <a href="#usage" hidden>Token usage</a>
+    <a href="#attempts" hidden>Repair history</a>
   </nav>
   <section id="activity" tabindex="-1" hidden>
     <h2>Live browser activity</h2>
@@ -74,11 +151,17 @@
     <p id="preview-status">Waiting for a browser snapshot…</p>
     <img id="preview" alt="Latest browser snapshot" hidden>
     <pre></pre>
-    <a id="video" hidden target="_blank" rel="noopener">Watch browser recording</a>
+    <a id="video" hidden>Open browser recording</a>
   </section>
   <section id="plan" tabindex="-1" hidden>
     <div class="artifact-heading"><h2>Test plan</h2><a download>Download Markdown</a></div>
     <div id="plan-content" class="markdown"></div>
+  </section>
+  <section id="results" tabindex="-1" hidden>
+    <h2>Test results</h2>
+    <p id="test-result" role="status"></p>
+    <ul id="test-rows" class="rows"></ul>
+    <details id="test-output" hidden><summary class="muted">Full pytest output</summary><pre></pre></details>
   </section>
   <section id="code" tabindex="-1" hidden>
     <div class="artifact-heading">
@@ -89,62 +172,79 @@
       </div>
     </div>
     <p id="code-empty" hidden></p>
-    <pre></pre>
+    <p id="code-review" class="muted review" hidden></p>
+    <p id="version-note" class="version-note" hidden><span></span><button class="copy-button" type="button">Back to latest</button></p>
+    <pre id="code-source" class="code" aria-label="Python test source"></pre>
+  </section>
+  <section id="attempts" tabindex="-1" hidden>
+    <h2>Repair history</h2>
+    <p class="muted">Each round is one pytest check. The Healer's changes are shown against the version before.</p>
+    <ol id="attempt-rows" class="rows"></ol>
   </section>
   <form id="repair" hidden>
     <h2>Repair a failing test</h2>
     <label>Playwright failure report <textarea name="failure" maxlength="12000" required></textarea></label>
     <button>Run Healer</button>
   </form>
-  <section id="usage" tabindex="-1">
-    <h2>Token usage</h2>
-    <p id="usage-empty" class="muted" hidden>Usage appears after an agent finishes.</p>
-    <div class="table-wrap" id="usage-table" hidden>
-      <table aria-label="Tokens by agent attempt">
-        <thead><tr><th scope="col">Attempt</th><th scope="col">Input</th><th scope="col">Cached</th><th scope="col">Output</th></tr></thead>
-        <tbody id="usage-rows"></tbody>
-        <tfoot id="usage-total"></tfoot>
-      </table>
-    </div>
-    <p id="usage-note" class="muted" hidden>Cached tokens are included in input. A dash means usage was unavailable.</p>
-    <details id="usage-history">
-      <summary>Saved runs</summary>
-      <label>Run <select id="saved-usage"><option value="">Current run</option></select></label>
-      <p id="history-status" class="muted" role="status"></p>
-    </details>
-  </section>
 </main>
+<div id="toasts" class="toasts" aria-live="polite"></div>
 <script type="module">
-  const setup = document.querySelector('#setup');
-  const repair = document.querySelector('#repair');
-  const status = document.querySelector('#status');
-  const runStatus = document.querySelector('#run-status');
-  const retryStatus = document.querySelector('#retry-status');
-  const runNav = document.querySelector('#run-nav');
-  const planContent = document.querySelector('#plan-content');
-  const codeSource = document.querySelector('#code pre');
-  const codeActions = document.querySelector('#code .card-actions');
-  const codeEmpty = document.querySelector('#code-empty');
-  const copyCode = document.querySelector('#copy-code');
-  const latestTest = document.querySelector('#latest-test');
-  const savedUsage = document.querySelector('#saved-usage');
-  const usageKeys = ['input_tokens', 'cached_input_tokens', 'output_tokens'];
-  const number = new Intl.NumberFormat();
-  let history = [];
+  const $ = selector => document.querySelector(selector);
+  const setup = $('#setup');
+  const repair = $('#repair');
+  const status = $('#status');
+  const runStatus = $('#run-status');
+  const retryStatus = $('#retry-status');
+  const cancelRun = $('#cancel-run');
+  const runNav = $('#run-nav');
+  const planContent = $('#plan-content');
+  const codeSource = $('#code-source');
+  const codeActions = $('#code .card-actions');
+  const codeEmpty = $('#code-empty');
+  const copyCode = $('#copy-code');
+  const latestTest = $('#latest-test');
+  const providerSelect = $('#provider');
+  const checkVllm = $('#check-vllm');
+  const finished = new Set(['ready', 'failed', 'blocked', 'unverified', 'cancelled', 'saved']);
   let id;
+  let current = null;
   let latestTestId;
   let displayedPlan;
+  let displayedCode;
+  let viewingRound = null;
   let copyFeedback;
   let busy = false;
+  let providerInfo = null;
+  let checking = false;
+  let events = null;
+  const vllmReady = () => providerInfo?.vllm?.preflight?.ok === true;
+
+  function toast(message, kind = 'info') {
+    const item = document.createElement('div');
+    item.className = 'toast';
+    item.dataset.kind = kind;
+    item.textContent = message;
+    $('#toasts').append(item);
+    setTimeout(() => item.remove(), 5000);
+  }
+  function refreshControls() {
+    document.querySelectorAll('form button').forEach(button => { button.disabled = busy; });
+    retryStatus.disabled = busy;
+    checkVllm.disabled = busy || checking;
+    const provider = providerSelect.value;
+    const blocked = provider === 'vllm' ? !vllmReady() : providerInfo ? !providerInfo.codex.available : false;
+    $('#start-run').disabled = busy || checking || blocked;
+  }
   function setBusy(active) {
     busy = active;
-    document.querySelectorAll('form button').forEach(button => { button.disabled = active; });
-    retryStatus.disabled = active;
+    refreshControls();
   }
   copyCode.addEventListener('click', async () => {
     clearTimeout(copyFeedback);
     try {
-      await navigator.clipboard.writeText(codeSource.textContent);
+      // The latest version is copied as the server serves it: the module with the browser settings it ran with.
+      const file = viewingRound == null && id ? await fetch('/runs/' + id + '/code').then(response => response.ok ? response.text() : null).catch(() => null) : null;
+      await navigator.clipboard.writeText(file || codeSource.textContent);
       copyCode.textContent = 'Copied';
     } catch {
       const range = document.createRange();
@@ -156,8 +256,10 @@
     copyFeedback = setTimeout(() => { copyCode.textContent = 'Copy code'; }, 2000);
   });
   const labels = { queued: 'Queued', planner: 'Planner is exploring the site',
-    generator: 'Generator is writing the spec', healer: 'Healer is reviewing the failure',
-    ready: 'Artifacts ready', blocked: 'No verified cases', failed: 'Run failed', saved: 'Saved run' };
+    generator: 'Generator is replaying the cases in the browser', tester: 'Tester is running the tests with pytest',
+    healer: 'Healer is repairing the failing tests in the browser',
+    ready: 'Verified · pytest passed twice', unverified: 'Not verified · the tests still fail', blocked: 'No verified cases',
+    failed: 'Run failed', cancelled: 'Cancelled', saved: 'Saved run' };
   async function request(path, data) {
     const response = await fetch(path, data && { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
@@ -165,6 +267,7 @@
     if (!response.ok || !result) {
       const error = new Error(result?.error || 'The server returned an unexpected response.');
       error.status = response.status;
+      error.preflight = result?.preflight;
       throw error;
     }
     return result;
@@ -175,9 +278,161 @@
     runStatus.dataset.stage = stage;
     retryStatus.hidden = true;
   }
+
+  // Form ergonomics: remember the last URL and provider, count characters, and start with Ctrl+Enter.
+  const requirements = setup.elements.requirements;
+  const remembered = JSON.parse(localStorage.getItem('playwrightpro') || '{}');
+  if (remembered.url) setup.elements.url.value = remembered.url;
+  if (remembered.provider) providerSelect.value = remembered.provider;
+  const countRequirements = () => {
+    $('#requirements-count').textContent = requirements.value.length.toLocaleString() + ' / 10,000';
+  };
+  requirements.addEventListener('input', countRequirements);
+  countRequirements();
+  for (const form of [setup, repair]) {
+    form.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+  }
+
+  // Provider choice and the vLLM preflight checks.
+  function renderChecks(result) {
+    const list = $('#vllm-checks');
+    list.hidden = !result;
+    list.replaceChildren(...(result?.checks || []).map(check => {
+      const item = document.createElement('li');
+      item.dataset.status = check.status;
+      item.textContent = check.label + (check.detail ? ' · ' + check.detail : check.status === 'skipped' ? ' · not run' : '');
+      return item;
+    }));
+  }
+  function renderProvider() {
+    const summary = $('#provider-summary');
+    const provider = providerSelect.value;
+    checkVllm.hidden = provider !== 'vllm';
+    if (!providerInfo) {
+      renderChecks(null);
+      refreshControls();
+      return;
+    }
+    if (provider === 'codex') {
+      const { codex } = providerInfo;
+      renderChecks(null);
+      summary.textContent = codex.available
+        ? codex.detail + ' Model: ' + (codex.model || 'Codex default, not recorded') + '.'
+        : codex.detail;
+    } else {
+      const { vllm } = providerInfo;
+      renderChecks(vllm.preflight);
+      const context = vllm.preflight?.maxModelLen;
+      const model = vllm.model + (context ? ' · ' + context.toLocaleString() + '-token context' : '');
+      summary.textContent = !vllm.configured ? vllm.error
+        : checking ? 'Checking ' + vllm.base + '…'
+        : vllm.preflight?.ok ? 'Ready: ' + model + ' at ' + vllm.base + '.'
+        : vllm.preflight ? 'vLLM is blocked until every check passes.'
+        : 'Check ' + vllm.base + ' before starting. Runs stay blocked until every check passes.';
+      checkVllm.hidden = !vllm.configured;
+    }
+    if (providerInfo.langfuse) summary.textContent += providerInfo.langfuse === 'on'
+      ? ' Langfuse tracing is on for both providers.' : ' Langfuse tracing is off: no project keys.';
+    refreshControls();
+  }
+  async function loadProviders() {
+    try {
+      providerInfo = await request('/providers');
+      if (!providerInfo.codex.available && providerInfo.vllm.configured && providerSelect.value === 'codex') {
+        providerSelect.value = 'vllm';
+      }
+    } catch (error) {
+      $('#provider-summary').textContent = 'Provider status could not load: ' + error.message;
+    }
+    renderProvider();
+    if (providerSelect.value === 'vllm' && providerInfo?.vllm.configured && !providerInfo.vllm.preflight) runVllmCheck();
+  }
+  async function runVllmCheck() {
+    if (checking) return;
+    checking = true;
+    renderProvider();
+    let failure;
+    try {
+      const result = await request('/providers/vllm/check', {});
+      providerInfo.vllm.preflight = result;
+      providerInfo.vllm.model = result.model;
+    } catch (error) {
+      failure = error.message;
+    } finally {
+      checking = false;
+      renderProvider();
+      if (failure && providerSelect.value === 'vllm') {
+        $('#provider-summary').textContent = 'The check could not run: ' + failure;
+      }
+    }
+  }
+  providerSelect.addEventListener('change', () => {
+    renderProvider();
+    if (providerSelect.value === 'vllm' && providerInfo?.vllm.configured && !providerInfo.vllm.preflight) runVllmCheck();
+  });
+  checkVllm.addEventListener('click', runVllmCheck);
+
+  // Run history.
+  let history = [];
+  const ago = time => {
+    const seconds = Math.max(0, (Date.now() - Date.parse(time)) / 1000);
+    if (!Number.isFinite(seconds)) return '';
+    if (seconds < 60) return 'just now';
+    if (seconds < 3600) return Math.round(seconds / 60) + ' min ago';
+    if (seconds < 86400) return Math.round(seconds / 3600) + ' h ago';
+    return new Date(time).toLocaleDateString();
+  };
+  const stageLabel = stage => ({ ready: 'Verified', unverified: 'Not verified', failed: 'Failed', blocked: 'Blocked',
+    cancelled: 'Cancelled' })[stage] || 'Running';
+  function renderHistory() {
+    const filter = $('#history-filter').value.trim().toLowerCase();
+    const shown = history.filter(entry => !filter ||
+      [entry.url, stageLabel(entry.stage), entry.provider, entry.model].join(' ').toLowerCase().includes(filter));
+    $('#history-count').textContent = history.length ? '· ' + history.length : '';
+    $('#history-list').replaceChildren(...shown.map(entry => {
+      const item = document.createElement('li');
+      item.className = 'row';
+      const link = document.createElement('a');
+      link.href = '/?run=' + entry.id;
+      if (entry.id === id) link.setAttribute('aria-current', 'page');
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.dataset.status = entry.stage;
+      chip.textContent = stageLabel(entry.stage);
+      const url = document.createElement('span');
+      url.className = 'url';
+      url.textContent = entry.url || entry.id;
+      const meta = document.createElement('span');
+      meta.className = 'muted';
+      meta.style.marginLeft = 'auto';
+      meta.textContent = [entry.provider, entry.updatedAt && ago(entry.updatedAt)].filter(Boolean).join(' · ');
+      link.append(chip, url, meta);
+      item.append(link);
+      return item;
+    }));
+    if (!shown.length) {
+      const empty = document.createElement('li');
+      empty.className = 'muted';
+      empty.textContent = history.length ? 'No runs match the filter.' : 'No runs yet. Start one above.';
+      $('#history-list').append(empty);
+    }
+  }
+  async function loadHistory() {
+    try {
+      history = (await request('/runs')).runs;
+      renderHistory();
+    } catch { /* History is optional; the current run still works. */ }
+  }
+  $('#history-filter').addEventListener('input', renderHistory);
+
   function updateRunNav() {
     for (const link of runNav.querySelectorAll('a')) {
-      link.hidden = document.querySelector(link.hash).hidden;
+      link.hidden = $(link.hash).hidden;
     }
     runNav.hidden = !id;
     latestTest.hidden = !latestTestId || latestTestId === id;
@@ -190,132 +445,325 @@
     } catch { /* The current run remains accessible without the saved-test shortcut. */ }
   }
   function clearRunView() {
-    for (const name of ['plan', 'code', 'repair', 'activity']) document.getElementById(name).hidden = true;
+    for (const name of ['plan', 'code', 'repair', 'activity', 'results', 'attempts', 'pipeline']) document.getElementById(name).hidden = true;
     repair.reset();
     clearTimeout(copyFeedback);
     copyCode.textContent = 'Copy code';
-    currentUsage = [];
-    renderUsage(currentUsage);
+    displayedCode = displayedPlan = undefined;
+    viewingRound = null;
     updateRunNav();
   }
-  function renderUsage(attempts) {
-    document.querySelector('#usage-empty').hidden = attempts.length > 0 || !id;
-    document.querySelector('#usage-table').hidden = attempts.length === 0;
-    document.querySelector('#usage-note').hidden = attempts.length === 0;
-    function row(label, values) {
-      const element = document.createElement('tr');
-      const name = document.createElement('th');
-      name.scope = 'row';
-      name.textContent = label;
-      element.append(name);
-      for (const value of values) {
-        const cell = document.createElement('td');
-        cell.textContent = value == null ? '—' : number.format(value);
-        element.append(cell);
+
+  // Python highlighting with line numbers. Tokens are escaped text; lines named in a traceback are marked.
+  const escapeHtml = text => text.replace(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
+  const keywords = /^(?:and|as|assert|async|await|break|class|continue|def|del|elif|else|except|False|finally|for|from|global|if|import|in|is|lambda|None|nonlocal|not|or|pass|raise|return|True|try|while|with|yield)$/;
+  const tokenPattern = /(#[^\n]*)|([rbfu]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'))|(\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_]\w*)(?=\s*\()|([A-Za-z_]\w*)/g;
+  function highlight(code, hotLines = new Set()) {
+    let html = '';
+    let last = 0;
+    for (const match of code.matchAll(tokenPattern)) {
+      html += escapeHtml(code.slice(last, match.index));
+      last = match.index + match[0].length;
+      const [text, comment, string, number, call, word] = match;
+      const type = comment ? 'c' : string ? 's' : number ? 'n' : call ? (keywords.test(call) ? 'k' : 'f') : keywords.test(word) ? 'k' : '';
+      // Spans are closed at each line end and reopened, so every line stays a complete element.
+      html += type ? escapeHtml(text).split('\n').map(part => `<span class="tok-${type}">${part}</span>`).join('\n') : escapeHtml(text);
+    }
+    html += escapeHtml(code.slice(last));
+    return html.split('\n').map((line, index) =>
+      `<span class="ln${hotLines.has(index + 1) ? ' hot' : ''}" data-n="${index + 1}">${line}</span>`).join('\n');
+  }
+  const failingLines = output => new Set([...(output || '').matchAll(/test_generated\.py:(\d+)/g)].map(match => Number(match[1])));
+
+  // Line diff (longest common subsequence) between two versions of the module.
+  function diffLines(before, after) {
+    const a = before.split('\n');
+    const b = after.split('\n');
+    const table = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+    for (let i = a.length - 1; i >= 0; i--) {
+      for (let j = b.length - 1; j >= 0; j--) {
+        table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
       }
-      return element;
     }
-    const counts = new Map();
-    document.querySelector('#usage-rows').replaceChildren(...attempts.map(({ role, status, tokens }) => {
-      const count = (counts.get(role) || 0) + 1;
-      counts.set(role, count);
-      const label = role[0].toUpperCase() + role.slice(1) + (count > 1 ? ' ' + count : '');
-      return row(label + (status === 'failed' ? ' (failed)' : ''), usageKeys.map(key => tokens?.[key]));
+    const lines = [];
+    let i = 0;
+    let j = 0;
+    while (i < a.length || j < b.length) {
+      if (i < a.length && j < b.length && a[i] === b[j]) { lines.push(['same', '  ' + a[i]]); i++; j++; }
+      else if (j < b.length && (i === a.length || table[i][j + 1] >= table[i + 1][j])) { lines.push(['add', '+ ' + b[j]]); j++; }
+      else { lines.push(['del', '- ' + a[i]]); i++; }
+    }
+    return lines;
+  }
+  function renderDiff(before, after) {
+    const pre = document.createElement('pre');
+    pre.className = 'diff code';
+    const lines = diffLines(before, after);
+    const changed = lines.some(([kind]) => kind !== 'same');
+    pre.innerHTML = changed
+      ? lines.map(([kind, text]) => `<span class="ln ${kind}">${escapeHtml(text)}</span>`).join('\n')
+      : '<span class="ln same">No code changes.</span>';
+    return pre;
+  }
+
+  // Pipeline: each step is pending, active, done or failed, with repair and pytest run counters.
+  function renderPipeline(run) {
+    const pipeline = $('#pipeline');
+    pipeline.hidden = run.stage === 'saved' && !run.attempts?.length;
+    const repairs = (run.attempts || []).filter(attempt => attempt.round > 0).length;
+    const progress = run.progress || {};
+    const states = {
+      planner: run.stage === 'planner' ? 'active' : run.stage === 'blocked' ? 'failed' : run.plan ? 'done' : 'pending',
+      generator: run.stage === 'generator' ? 'active' : run.code ? 'done' : 'pending',
+      tester: run.stage === 'tester' ? 'active' : run.tests ? (run.tests.passed ? 'done' : 'failed') : 'pending',
+      healer: run.stage === 'healer' ? 'active' : repairs ? 'done' : 'pending',
+      verified: run.stage === 'ready' ? 'done' : ['unverified', 'cancelled'].includes(run.stage) ? 'failed' : 'pending',
+    };
+    if (run.stage === 'failed') {
+      const step = ['planner', 'generator', 'tester', 'healer'].find(name => states[name] === 'pending') || 'verified';
+      states[step] = 'failed';
+    }
+    const notes = {
+      planner: run.plan ? 'Plan written' : '',
+      generator: run.code ? 'Module written' : '',
+      tester: run.stage === 'tester' && progress.testRun ? 'pytest run ' + progress.testRun + ' of 2'
+        : run.tests ? (run.tests.passed ? 'Passed twice' : run.tests.flaky ? 'Flaky' : run.tests.rejected ? 'Rejected' : 'Failed') : '',
+      healer: progress.maxRepairs != null && (repairs || run.stage === 'healer')
+        ? 'Repair ' + (progress.repairs ?? repairs) + ' of ' + progress.maxRepairs : '',
+      verified: run.stage === 'ready' ? 'Ready to use' : run.stage === 'unverified' ? 'Not verified' : '',
+    };
+    for (const item of pipeline.children) {
+      const step = item.dataset.step;
+      item.dataset.state = states[step];
+      item.querySelector('small').textContent = notes[step];
+      if (states[step] === 'active') item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    }
+  }
+
+  const fileName = name => name.replace(/[^\w.-]/g, '_');
+  function renderResults(run) {
+    const tests = run.tests;
+    $('#results').hidden = !tests;
+    if (!tests) return;
+    const result = $('#test-result');
+    result.className = tests.passed ? '' : 'review';
+    result.style.color = tests.passed ? 'var(--ok)' : '';
+    result.textContent = (tests.passed ? 'Verified: ' : 'Not verified: ') + tests.summary
+      + (tests.repairs ? ' · after ' + tests.repairs + ' repair' + (tests.repairs === 1 ? '' : 's') : '');
+    const open = new Set([...$('#test-rows').querySelectorAll('details[open]')].map(item => item.dataset.name));
+    $('#test-rows').replaceChildren(...(tests.tests || []).map(test => {
+      const item = document.createElement('li');
+      const details = document.createElement('details');
+      details.dataset.name = test.name;
+      details.open = open.has(test.name) || (!tests.passed && test.status !== 'passed' && tests.tests.length === 1);
+      const summary = document.createElement('summary');
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.dataset.status = test.status;
+      chip.textContent = test.status;
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = test.name;
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = (test.durationMs / 1000).toFixed(1) + ' s';
+      summary.append(chip, name, meta);
+      details.append(summary);
+      if (test.message || test.details) {
+        const pre = document.createElement('pre');
+        pre.textContent = test.details || test.message;
+        details.append(pre);
+      } else {
+        const note = document.createElement('p');
+        note.className = 'muted';
+        note.textContent = 'Passed with no errors.';
+        details.append(note);
+      }
+      if (test.hasScreenshot) {
+        const image = document.createElement('img');
+        image.loading = 'lazy';
+        image.alt = 'Page when ' + test.name + ' failed';
+        image.src = '/runs/' + id + '/failures/' + fileName(test.name) + '.png?at=' + encodeURIComponent(tests.at);
+        details.append(image);
+      }
+      item.append(details);
+      return item;
     }));
-    const hasUnknown = attempts.some(attempt => usageKeys.some(key => attempt.tokens?.[key] == null));
-    const totals = usageKeys.map(key => {
-      const known = attempts.map(attempt => attempt.tokens?.[key]).filter(value => value != null);
-      return known.length ? known.reduce((sum, value) => sum + value, 0) : null;
-    });
-    document.querySelector('#usage-total').replaceChildren(row(hasUnknown ? 'Known total' : 'Total', totals));
+    const output = $('#test-output');
+    output.hidden = !tests.output;
+    if (output.querySelector('pre').textContent !== (tests.output || '')) output.querySelector('pre').textContent = tests.output || '';
   }
-  async function loadHistory() {
-    const message = document.querySelector('#history-status');
-    try {
-      history = await request('/usage');
-      const options = history.map(run => new Option(
-        new Date(run.attempts.at(-1).finishedAt).toLocaleString() + ' · ' + run.id.slice(0, 8), run.id
-      ));
-      const selected = savedUsage.value;
-      savedUsage.replaceChildren(new Option('Current run', ''), ...options);
-      if (history.some(run => run.id === selected)) savedUsage.value = selected;
-      renderUsage(history.find(run => run.id === savedUsage.value)?.attempts || currentUsage);
-      message.textContent = options.length ? '' : 'No saved usage yet.';
-    } catch (error) {
-      message.textContent = 'Saved usage could not load: ' + error.message;
+
+  function showCode(code, hotLines) {
+    const key = code + '|' + [...hotLines].join(',');
+    if (displayedCode === key) return;
+    displayedCode = key;
+    codeSource.innerHTML = highlight(code, hotLines);
+  }
+  function renderCode(run) {
+    $('#code').hidden = false;
+    const attempt = viewingRound != null ? run.attempts?.[viewingRound] : null;
+    const code = attempt ? attempt.code : run.code;
+    codeActions.hidden = codeSource.hidden = !code;
+    codeEmpty.hidden = Boolean(code);
+    const review = $('#code-review');
+    // Only a version pytest passed twice is a working test. Anything else is labelled, so it is not mistaken for one.
+    const running = !finished.has(run.stage);
+    const verified = run.stage === 'ready' && run.tests?.passed;
+    const neverRan = !run.tests || run.tests.rejected;
+    const warning = run.review?.length ? 'Not allowed to run: ' + run.review.join(' ')
+      : code && !attempt && !running && !verified
+        ? (neverRan ? 'Not verified: pytest never ran this version, because it failed the checks before running. '
+          : 'Not verified: this version failed pytest. ') + 'It is not a working test yet.'
+        : '';
+    review.hidden = !warning;
+    review.textContent = warning;
+    $('#code a').textContent = code && !running && !verified ? 'Download unverified test' : 'Download Python test';
+    const note = $('#version-note');
+    note.hidden = !attempt;
+    if (attempt) note.querySelector('span').textContent = 'Showing the version checked in round ' + (viewingRound + 1) + '.';
+    if (!code) {
+      codeEmpty.textContent = ({
+        blocked: 'No Python test was generated. The Planner did not verify any requested cases.',
+        failed: 'This run failed before a Python test was saved.',
+        cancelled: 'This run was cancelled before a Python test was saved.',
+        saved: 'This run has a saved plan but no Python test.',
+      })[run.stage] || 'Python code will appear here after generation.';
+    } else {
+      showCode(code, attempt || !run.tests || run.tests.passed ? new Set() : failingLines(run.tests.output));
+    }
+    $('#code a').href = '/runs/' + id + '/code';
+  }
+  $('#version-note button').addEventListener('click', () => {
+    viewingRound = null;
+    if (current) renderCode(current);
+  });
+
+  function renderAttempts(run) {
+    const attempts = run.attempts || [];
+    $('#attempts').hidden = !attempts.length;
+    if (!attempts.length) return;
+    const open = new Set([...$('#attempt-rows').querySelectorAll('details[open]')].map(item => item.dataset.index));
+    $('#attempt-rows').replaceChildren(...attempts.map((attempt, index) => {
+      const item = document.createElement('li');
+      const details = document.createElement('details');
+      details.dataset.index = index;
+      details.open = open.has(String(index));
+      const summary = document.createElement('summary');
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.dataset.status = attempt.passed ? 'passed' : 'failed';
+      chip.textContent = attempt.passed ? 'passed' : 'failed';
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = (index + 1) + '. ' + (attempt.round ? 'After repair ' + attempt.round : 'Generated module');
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = attempt.summary;
+      summary.append(chip, name, meta);
+      details.append(summary);
+      const view = document.createElement('button');
+      view.type = 'button';
+      view.className = 'copy-button';
+      view.textContent = 'View this version';
+      view.addEventListener('click', () => {
+        viewingRound = index;
+        renderCode(run);
+        $('#code').scrollIntoView({ behavior: 'smooth' });
+      });
+      details.append(view);
+      if (index > 0) {
+        const label = document.createElement('p');
+        label.className = 'muted';
+        label.textContent = "Healer's changes since round " + index + ':';
+        details.append(label, renderDiff(attempts[index - 1].code || '', attempt.code || ''));
+      }
+      item.append(details);
+      return item;
+    }));
+  }
+
+  function render(run) {
+    const previous = current;
+    current = run;
+    showStatus(run.stage, labels[run.stage] + (run.error ? ' · ' + run.error : ''));
+    cancelRun.hidden = finished.has(run.stage);
+    renderPipeline(run);
+    const activity = $('#activity');
+    activity.hidden = false;
+    const preview = $('#preview');
+    const browsing = ['planner', 'generator', 'healer'].includes(run.stage);
+    preview.hidden = !run.previewVersion;
+    $('#preview-status').textContent = run.previewVersion
+      ? 'Latest browser snapshot'
+      : browsing ? 'Waiting for a browser snapshot…' : 'No browser snapshot was saved.';
+    if (run.previewVersion) {
+      const url = '/runs/' + id + '/preview?v=' + run.previewVersion;
+      if (preview.getAttribute('src') !== url) preview.src = url;
+    }
+    const latest = run.activity.at(-1);
+    const browserAction = $('#browser-action');
+    const activeAction = browsing && latest?.role === run.stage && latest.active;
+    browserAction.hidden = !activeAction;
+    browserAction.textContent = activeAction ? 'Running browser action: ' + latest.action : '';
+    activity.querySelector('pre').textContent = run.activity.map(event =>
+      [event.role, event.action, event.status, event.detail].filter(Boolean).join(' · ')
+    ).reverse().join('\n') || (browsing ? 'Waiting for browser tool events…' : '');
+    activity.querySelector('pre').hidden = !browsing && run.activity.length === 0;
+    const video = $('#video');
+    video.hidden = !run.hasVideo;
+    video.href = '/runs/' + id + '/video';
+    $('#plan').hidden = !run.planHtml;
+    if (displayedPlan !== run.planHtml) {
+      displayedPlan = run.planHtml;
+      // The server renders Markdown with raw HTML and image syntax disabled.
+      planContent.innerHTML = run.planHtml || '';
+    }
+    $('#plan a').href = '/runs/' + id + '/plan';
+    renderResults(run);
+    renderCode(run);
+    renderAttempts(run);
+    repair.hidden = !run.code || !['ready', 'failed', 'unverified', 'cancelled'].includes(run.stage);
+    updateRunNav();
+    if (previous && !finished.has(previous.stage) && finished.has(run.stage)) {
+      toast(labels[run.stage], run.stage === 'ready' ? 'ok' : 'warn');
     }
   }
-  document.querySelector('#usage-history').addEventListener('toggle', event => {
-    if (event.currentTarget.open) loadHistory();
-  });
-  savedUsage.addEventListener('change', () => {
-    const saved = history.find(run => run.id === savedUsage.value);
-    renderUsage(saved?.attempts || currentUsage);
-  });
-  let currentUsage = [];
-  async function monitor() {
+
+  // Live updates arrive as Server-Sent Events. If the stream drops, the page polls instead.
+  function follow() {
+    return new Promise((resolve, reject) => {
+      events?.close();
+      events = new EventSource('/runs/' + id + '/events');
+      events.onmessage = message => {
+        const run = JSON.parse(message.data);
+        render(run);
+        if (finished.has(run.stage)) {
+          events.close();
+          resolve();
+        }
+      };
+      events.onerror = () => {
+        events.close();
+        reject(new Error('stream closed'));
+      };
+    });
+  }
+  async function poll() {
     for (;;) {
       const run = await request('/runs/' + id);
-      showStatus(run.stage, labels[run.stage] + (run.error ? ' · ' + run.error : ''));
-      currentUsage = run.usage;
-      if (!savedUsage.value) renderUsage(currentUsage);
-      const activity = document.querySelector('#activity');
-      activity.hidden = false;
-      const preview = document.querySelector('#preview');
-      const browsing = ['planner', 'healer'].includes(run.stage);
-      preview.hidden = !run.previewVersion;
-      document.querySelector('#preview-status').textContent = run.previewVersion
-        ? 'Latest browser snapshot'
-        : browsing ? 'Waiting for a browser snapshot…' : 'No browser snapshot was saved.';
-      if (run.previewVersion) {
-        const url = '/runs/' + id + '/preview?v=' + run.previewVersion;
-        if (preview.getAttribute('src') !== url) preview.src = url;
-      }
-      const latest = run.activity.at(-1);
-      const browserAction = document.querySelector('#browser-action');
-      const activeAction = browsing && latest?.role === run.stage && latest.active;
-      browserAction.hidden = !activeAction;
-      browserAction.textContent = activeAction ? 'Running browser action: ' + latest.action : '';
-      activity.querySelector('pre').textContent = run.activity.map(event =>
-        [event.role, event.action, event.status, event.detail].filter(Boolean).join(' · ')
-      ).reverse().join('\n') || (browsing ? 'Waiting for browser tool events…' : '');
-      activity.querySelector('pre').hidden = !browsing && run.activity.length === 0;
-      const video = document.querySelector('#video');
-      video.hidden = !run.hasVideo;
-      video.href = '/runs/' + id + '/video';
-      document.querySelector('#plan').hidden = !run.planHtml;
-      if (displayedPlan !== run.planHtml) {
-        displayedPlan = run.planHtml;
-        // The server renders Markdown with raw HTML and image syntax disabled.
-        planContent.innerHTML = run.planHtml || '';
-      }
-      document.querySelector('#plan a').href = '/runs/' + id + '/plan';
-      document.querySelector('#code').hidden = false;
-      codeActions.hidden = codeSource.hidden = !run.code;
-      codeEmpty.hidden = Boolean(run.code);
-      if (!run.code) {
-        codeEmpty.textContent = ({
-          blocked: 'No Python test was generated. The Planner did not verify any requested cases.',
-          failed: 'This run failed before a Python test was saved.',
-          saved: 'This run has a saved plan but no Python test.',
-        })[run.stage] || 'Python code will appear here after generation.';
-      }
-      if (codeSource.textContent !== (run.code || '')) codeSource.textContent = run.code || '';
-      document.querySelector('#code a').href = '/runs/' + id + '/code';
-      repair.hidden = !run.code || !['ready', 'failed'].includes(run.stage);
-      updateRunNav();
-      if (['ready', 'failed', 'blocked', 'saved'].includes(run.stage)) {
-        if (run.stage !== 'saved') refreshLatestTest();
-        if (document.querySelector('#usage-history').open) loadHistory();
-        return;
-      }
-      await new Promise(resolve => setTimeout(resolve, 500));
+      render(run);
+      if (finished.has(run.stage)) return;
+      await new Promise(resolve => setTimeout(resolve, 1000));
     }
   }
   async function watchRun() {
     setBusy(true);
     try {
-      await monitor();
+      await follow().catch(poll);
+      if (current?.stage !== 'saved') refreshLatestTest();
+      loadHistory();
     } catch (error) {
       const missing = error.status === 404;
       showStatus('failed', missing
@@ -333,6 +781,17 @@
     }
   }
   retryStatus.addEventListener('click', watchRun);
+  cancelRun.addEventListener('click', async () => {
+    cancelRun.disabled = true;
+    try {
+      await request('/runs/' + id + '/cancel', {});
+      toast('Cancelling the run…');
+    } catch (error) {
+      toast(error.message, 'warn');
+    } finally {
+      cancelRun.disabled = false;
+    }
+  });
   function bind(form, endpoint) {
     form.addEventListener('submit', async event => {
       event.preventDefault();
@@ -340,17 +799,24 @@
       setBusy(true);
       showStatus('queued', form === setup ? 'Starting test run…' : 'Starting repair…');
       try {
-        const result = await request(endpoint(), Object.fromEntries(new FormData(form)));
-        id = result.id;
-        savedUsage.value = '';
-        window.history.replaceState(null, '', '?run=' + id);
+        const data = Object.fromEntries(new FormData(form));
+        const result = await request(endpoint(), data);
         if (form === setup) {
+          localStorage.setItem('playwrightpro', JSON.stringify({ url: data.url, provider: data.provider }));
           clearRunView();
         }
+        id = result.id;
+        window.history.replaceState(null, '', '?run=' + id);
+        toast(form === setup ? 'Run started.' : 'Repair started.');
         status.focus();
+        loadHistory();
         await watchRun();
       } catch (error) {
         showStatus('failed', error.message);
+        if (error.preflight && providerInfo) {
+          providerInfo.vllm.preflight = error.preflight;
+          renderProvider();
+        }
       } finally {
         setBusy(false);
       }
@@ -362,9 +828,12 @@
   if (selectedRun && /^[a-f0-9-]{36}$/.test(selectedRun)) {
     id = selectedRun;
     watchRun().then(() => {
-      if (location.hash === '#code') document.querySelector('#code').scrollIntoView();
+      if (location.hash) $(location.hash)?.scrollIntoView();
     });
+  } else {
+    $('#history-details').open = true;
   }
   refreshLatestTest();
+  loadHistory();
+  loadProviders();
 </script>
-</html>

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "395913bc-134f-46d8-ad78-da709fd97e3c",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/home/praneeth/multiagent/.archify/architecture-playwrightpro-20261208-055820/candidate.json",
+  "output": "/home/praneeth/multiagent/.archify/architecture-playwrightpro-20261208-055820/playwrightpro.html",
+  "specification": {
+    "sha256": "ecac70fd430d322202bae99cd4bfe024d6d02332df76b24935d62c24902e1b27",
+    "bytes": 5268
+  },
+  "artifact": {
+    "sha256": "377af06628e7937dc3a4b74f1ea820127417b60f5a2b70f2fa451f11f6313182",
+    "bytes": 955904
+  }
+}

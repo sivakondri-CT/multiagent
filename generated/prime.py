@@ -1,33 +1,46 @@
-import re
-
 from playwright.sync_api import Page, expect
 
 
-def test_qa_01_open_free_collection(page: Page) -> None:
-    page.goto("https://www.primevideo.com/")
-    page.get_by_role("link", name="Free to me", exact=True).click()
-
-    expect(page, "QA-01: Free collection opens").to_have_title(
-        re.compile(
-            r"MX Player on Prime Video \| Watch Movies, Web Series for Free"
-        )
+def test_cc_01_find_codechef_profile_link(page: Page) -> None:
+    page.set_default_timeout(10_000)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(
+        "https://gsmpraneeth.netlify.app/",
+        wait_until="domcontentloaded",
+        timeout=30_000,
     )
 
+    page.get_by_role("button", name="Open navigation", exact=True).click()
+    page.get_by_role("navigation", name="Mobile navigation", exact=True).get_by_role(
+        "link", name="03 Contact", exact=True
+    ).click()
 
-def test_qa_02_open_free_title(page: Page) -> None:
-    page.goto("https://www.primevideo.com/")
-    page.get_by_role("link", name="Free to me", exact=True).click()
-    page.get_by_role("link", name="Kiska Kasoor", exact=True).first.click()
+    expect(page, "CC-01: Contact navigation reaches #contact").to_have_url(
+        "https://gsmpraneeth.netlify.app/#contact"
+    )
 
+    codechef_link = page.get_by_role(
+        "link", name="CodeChef Competitive programming.", exact=True
+    )
     expect(
-        page.get_by_role("heading", name="Kiska Kasoor", exact=True),
-        "QA-02: Title details display Kiska Kasoor",
+        codechef_link, "CC-01: Contact provides a visible CodeChef profile link"
     ).to_be_visible()
     expect(
-        page.get_by_text("Watch for free", exact=True).first,
-        "QA-02: Free viewing option is displayed",
-    ).to_be_visible()
+        codechef_link, "CC-01: CodeChef link targets the observed profile"
+    ).to_have_attribute("href", "https://www.codechef.com/users/gsmpraneeth")
+
+    # External profile content was not inspected during origin-restricted QA.
+    with page.expect_popup() as popup_info:
+        codechef_link.click()
+
+    profile_page = popup_info.value
+    profile_page.set_default_timeout(10_000)
+    profile_page.wait_for_load_state("domcontentloaded", timeout=30_000)
+
+    expect(profile_page, "CC-01: CodeChef profile opens").to_have_url(
+        "https://www.codechef.com/users/gsmpraneeth"
+    )
     expect(
-        page.get_by_role("button", name="Play Episode 1", exact=True),
-        "QA-02: Episode play control is displayed",
+        profile_page.get_by_text("gsmpraneeth", exact=True),
+        "CC-01: CodeChef profile displays gsmpraneeth under Name",
     ).to_be_visible()
