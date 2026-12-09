@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/home/praneeth/multiagent/.archify/architecture-playwrightpro-20261208-055820/candidate.json",
+    "sha256": "ecac70fd430d322202bae99cd4bfe024d6d02332df76b24935d62c24902e1b27",
+    "bytes": 5268
+  },
+  "artifact": {
+    "path": "/home/praneeth/multiagent/.archify/architecture-playwrightpro-20261208-055820/playwrightpro.html",
+    "sha256": "377af06628e7937dc3a4b74f1ea820127417b60f5a2b70f2fa451f11f6313182",
+    "bytes": 955904
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/home/praneeth/multiagent/.archify/architecture-playwrightpro-20261208-055820/playwrightpro.finalize.json",
+    "summaryReceipt": "/home/praneeth/multiagent/.archify/architecture-playwrightpro-20261208-055820/playwrightpro.finalize-summary.json",
+    "browserCheckReceipt": "/home/praneeth/multiagent/.archify/architecture-playwrightpro-20261208-055820/playwrightpro.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.5",
+    "availableVersion": "3.3.5",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-08T05:58:47.784Z",
+    "source": "network",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 13206,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "routesOverSuggestedBends": 1
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [],
+      "detours": [
+        {
+          "relationship": {
+            "id": "mcp-runs",
+            "from": "mcp",
+            "to": "runs",
+            "label": "preview + video",
+            "collectionIndex": 11,
+            "artifactIndex": 12
+          },
+          "bends": 3,
+          "stretch": 1.196
+        }
+      ],
+      "truncated": false
+    },
+    "hints": [
+      "mcp → runs needs 3 bends: move node mcp or runs so they share a row or column with matching centers, or sit diagonally with a clear corner."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

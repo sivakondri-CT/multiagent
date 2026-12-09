@@ -1,14 +1,21 @@
 {
-  "name": "playwright-pro",
+  "name": "playwright-multi-agents",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "fixture": "node fixtures/search-site.mjs",
     "agents": "playwright init-agents --loop=codex",
     "browser": "node --input-type=module -e \"import {createRequire} from 'node:module'; import {execFileSync} from 'node:child_process'; import {dirname,join} from 'node:path'; const resolve = createRequire(createRequire(import.meta.url).resolve('@playwright/mcp')); const cli = join(dirname(resolve.resolve('playwright/package.json')),'cli.js'); execFileSync(process.execPath,[cli,'install','chromium'],{stdio:'inherit'});\""
   },
   "dependencies": {
+    "@langfuse/otel": "^6.2.0",
+    "@langfuse/tracing": "^6.2.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@opentelemetry/sdk-trace-node": "~2.12.1",
+    "@playwright/mcp": "^0.0.68",
     "@playwright/test": "^1.58.0",
-    "@playwright/mcp": "^0.0.68"
+    "markdown-it": "^15.0.3"
   }
 }

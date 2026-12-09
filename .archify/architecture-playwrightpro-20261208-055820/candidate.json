@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "PlaywrightPRO architecture (working tree)",
+    "output": ".archify/architecture-playwrightpro-20261208-055820/playwrightpro.html",
+    "locale": "en",
+    "quality_profile": "showcase"
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    { "id": "operator", "type": "external", "icon": "person", "label": "QA operator", "sublabel": "local browser" },
+    { "id": "dashboard", "type": "frontend", "label": "Dashboard", "sublabel": "index.html · polls every 500 ms",
+      "explanation": "Single page served by the server at /. It starts runs and repairs with POST requests, polls GET /runs/:id every 500 ms for stage, plan, code, activity and preview, and runs the vLLM preflight check from the provider selector." },
+    { "id": "server", "type": "backend", "label": "PlaywrightPRO server", "sublabel": "server.mjs · 127.0.0.1:4173", "emphasis": true,
+      "explanation": "Node HTTP server bound to 127.0.0.1. It accepts only its own Host header, requires its own Origin on POST requests, runs Planner then Generator for each run, and runs Healer on request. It dispatches each agent to Codex or vLLM according to the provider chosen for the run." },
+    { "id": "codex", "type": "backend", "label": "Codex CLI", "sublabel": "codex exec --json · read-only",
+      "explanation": "Spawned once per agent with --ephemeral, --ignore-user-config and a read-only sandbox. The model defaults to gpt-6.1-sol unless PLAYWRIGHT_PRO_CODEX_MODEL is set. Langfuse and vLLM keys are removed from its environment." },
+    { "id": "openai", "type": "cloud", "label": "OpenAI", "sublabel": "ChatGPT or API-key sign-in" },
+    { "id": "runner", "type": "backend", "label": "Local agent runner", "sublabel": "vllm.mjs · ≤24 requests per agent",
+      "explanation": "Runs inside the server process. It validates every tool call against the MCP schema and the target origin, ends an attempt after four invalid calls, and closes the browser when the attempt ends, whether it passed or failed." },
+    { "id": "vllm", "type": "external", "label": "vLLM server", "sublabel": "VLLM_BASE_URL · OpenAI-compatible" },
+    { "id": "mcp", "type": "backend", "label": "Playwright MCP", "sublabel": "stdio · 7 browser tools" },
+    { "id": "chromium", "type": "backend", "label": "Chromium", "sublabel": "isolated · headless + video" },
+    { "id": "site", "type": "external", "label": "Target website", "sublabel": "allowed origins only" },
+    { "id": "runs", "type": "database", "label": "Run artifacts", "sublabel": "runs/<id>/" ,
+      "explanation": "Per-run folder: test-plan.md and test_generated.py written by the server; preview.png and videos/*.webm written by Playwright MCP through --output-dir. Saved runs are read back after a restart." },
+    { "id": "langfuse", "type": "cloud", "label": "Langfuse", "sublabel": "optional · OTel traces" }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "server.mjs Node process", "wraps": ["server", "runner"] }
+  ],
+  "connections": [
+    { "id": "operator-dashboard", "from": "operator", "to": "dashboard", "label": "opens", "variant": "emphasis" },
+    { "id": "dashboard-server", "from": "dashboard", "to": "server", "label": "POST /runs · poll", "variant": "emphasis" },
+    { "id": "server-codex", "from": "server", "to": "codex", "label": "provider = codex" },
+    { "id": "codex-openai", "from": "codex", "to": "openai", "label": "model turns" },
+    { "id": "server-runner", "from": "server", "to": "runner", "label": "provider = vllm" },
+    { "id": "runner-vllm", "from": "runner", "to": "vllm", "label": "preflight + chat" },
+    { "id": "codex-mcp", "from": "codex", "to": "mcp", "label": "Planner, Healer" },
+    { "id": "runner-mcp", "from": "runner", "to": "mcp", "label": "validated calls" },
+    { "id": "mcp-chromium", "from": "mcp", "to": "chromium", "label": "drives", "variant": "emphasis" },
+    { "id": "chromium-site", "from": "chromium", "to": "site", "label": "guest flows", "variant": "emphasis" },
+    { "id": "server-runs", "from": "server", "to": "runs", "label": "plan + test" },
+    { "id": "mcp-runs", "from": "mcp", "to": "runs", "label": "preview + video" },
+    { "id": "server-langfuse", "from": "server", "to": "langfuse", "label": "if keys set", "variant": "dashed" }
+  ],
+  "cards": [
+    { "dot": "emerald", "title": "Agent pipeline", "items": [
+      "Planner explores the site with the browser and writes Verified cases",
+      "No verified case or no navigation: the run stops as blocked",
+      "Generator turns Verified cases into a pytest module, without a browser",
+      "Healer repairs the module from a pasted failure, with the browser"
+    ] },
+    { "dot": "amber", "title": "Provider gates", "items": [
+      "Codex runs need `codex login status` to report a sign-in",
+      "vLLM runs need a passing preflight: models, completion, tool call, tool result",
+      "A vLLM run never falls back to Codex"
+    ] },
+    { "dot": "rose", "title": "Safety", "items": [
+      "At most 7 browser tools; code-running MCP tools stay off",
+      "Navigation is limited to the target origin",
+      "The server never runs generated Python; the operator runs pytest after review"
+    ] }
+  ]
+}

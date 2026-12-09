@@ -5,3 +5,8 @@ test-results/
 .codex/
 seed.spec.ts
 specs/
+graphify-out/
+__pycache__/
+.venv/
+.cc-suite.md
+.env
