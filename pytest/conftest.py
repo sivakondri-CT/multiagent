@@ -1,4 +1,4 @@
-"""Copied next to each generated module by PlaywrightPRO. Generated code never changes this file.
+"""Copied next to each generated module by Playwright Multi Agents. Generated code never changes this file.
 
 A failed test leaves evidence in failures/: a screenshot, the URL, the error and the page's accessibility snapshot,
 which the Healer repairs from. The browser settings are appended to the test file itself, so it runs the same anywhere.

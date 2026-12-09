@@ -36,9 +36,36 @@ const assertions = code => (code.match(/\bexpect\s*\(/g) || []).length;
 // expect() on a plain value, such as expect(page.title()), fails at run time.
 const valueExpect = /\bexpect\(\s*(?:page\.(?:title\(\)|url\b|content\(\))|[\w.]+\.(?:inner_text|text_content|get_attribute|input_value|is_visible|is_enabled|count)\([^()]*\))/g;
 // An exact clock or call-timer value, such as get_by_text("01:25"), is only on screen for one second.
-const clockText = /\b(?:get_by_text|to_have_text|to_contain_text)\(\s*(["'])(\d{1,2}:\d{2}(?::\d{2})?)\1/g;
+// A measured value: a number, amount, time or speed, alone or with its unit. It changes between runs, so it cannot
+// identify an element: "335.80", "4", "01:25", "12 ms", "289.99 Mbps", "$9.99", "50%".
+const measured = /^[\s(]*[-+~≈]?\s*[$€£₹¥]?\s*\d[\d\s.,:/]*(?:\s*(?:%|ms|s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|[kmgt]?bps|[kmgt]?b\/s|[kmgt]i?b|fps|°[cf]?|x))?[\s)]*$/i;
+// Where a module names an element by its text or expects a text: get_by_role(..., name=...), get_by_text(...),
+// has_text=..., to_have_text(...) and the like.
+const textUses = /(?:\bname\s*=\s*|\bhas_text\s*=\s*|\b(?:get_by_text|get_by_label|get_by_title|to_have_text|to_contain_text)\(\s*)(?:[rbuf]{0,2})(["'])((?:\\.|(?!\1).)*)\1/g;
+// Text the module types itself, which it may look for afterwards.
+const typedText = /\.(?:fill|type|press_sequentially)\(\s*(["'])((?:\\.|(?!\1).)*)\1/g;
 // ARIA roles that are not HTML tags, so locator("progressbar") matches nothing.
 const roleAsSelector = /\blocator\(\s*(["'])(progressbar|textbox|heading|checkbox|switch|menuitem|alert|region|toolbar|tab|listitem|combobox|radio|slider|tooltip|status|grid|gridcell)\1\s*\)/g;
+
+// The first line of each try block that contains an expect(): an exception handler turns the check into a no-op.
+function optionalChecks(code) {
+  const lines = code.split('\n');
+  const found = [];
+  lines.forEach((line, index) => {
+    const indent = /^([ \t]*)try\s*:\s*(?:#.*)?$/.exec(line)?.[1];
+    if (indent == null) return;
+    for (let next = index + 1; next < lines.length; next++) {
+      const text = lines[next];
+      if (!text.trim() || text.trim().startsWith('#')) continue;
+      if (!text.startsWith(indent) || !/^[ \t]/.test(text.slice(indent.length))) break;
+      if (/\bexpect\s*\(/.test(text)) {
+        found.push(index + 1);
+        break;
+      }
+    }
+  });
+  return found;
+}
 
 // Checks a module must pass before it runs. A repair may not remove assertions to make a test pass.
 export function staticChecks(code, previous = null) {
@@ -63,10 +90,24 @@ export function staticChecks(code, previous = null) {
     problems.push(`${values.join(', ')}: expect() takes a page or a locator, not a value. Use expect(page).to_have_title(...), `
       + 'expect(page).to_have_url(...) or expect(locator).to_have_text(...).');
   }
-  const times = [...new Set([...code.matchAll(clockText)].map(match => match[2]))];
-  if (times.length) {
-    problems.push(`The module checks the exact time "${times.join('", "')}", which changes every second. `
-      + 'Match a pattern instead, for example to_have_text(re.compile(r"\\d{2}:\\d{2}")).');
+  if (/\blocator\(\s*(["'])title\1\s*\)/.test(code)) {
+    problems.push('locator("title") is the page\'s <title> element, which is never visible. Check the title with '
+      + 'expect(page).to_have_title(...), using re.compile(...) for part of it.');
+  }
+  const guarded = optionalChecks(code);
+  if (guarded.length) {
+    problems.push(`Line${guarded.length === 1 ? '' : 's'} ${guarded.join(', ')} wrap${guarded.length === 1 ? 's' : ''} expect() in try/except, `
+      + 'so the check can never fail. For a screen that may not appear, such as a waiting room, do not check it: wait for '
+      + 'the control that comes after it, with a longer timeout.');
+  }
+  const typed = new Set([...code.matchAll(typedText)].map(match => match[2].trim()));
+  const changing = [...new Set([...code.matchAll(textUses)].map(match => match[2].trim())
+    .filter(value => measured.test(value) && !typed.has(value)))];
+  if (changing.length) {
+    problems.push(`These locators or checks use values that change between runs: "${changing.join('", "')}". A check is there `
+      + 'to find the right element, not to compare its value. Identify the element by what stays the same: a stable CSS '
+      + 'selector from browser_inspect_element (an id, test id or class), its role without the value, or the fixed label '
+      + 'next to it, and check that it is visible.');
   }
   if (previous && assertions(code) < assertions(previous)) {
     problems.push(`The repair removed assertions (${assertions(previous)} before, ${assertions(code)} now). If an assertion is `
@@ -116,6 +157,14 @@ export function checkGrounding(code, evidence) {
     if (text && !seen.includes(text)) {
       missing.push(`get_by_${match[1]}("${text}")` + (plain(seen).includes(plain(text)) ? `: ${typography}` : ''));
     }
+  }
+  // A string title must match a whole title the agents saw; a pattern may match part of one.
+  const titles = [...evidence.matchAll(/^- Page Title: (.*)$/gm)].map(match => match[1].trim());
+  for (const match of code.matchAll(new RegExp(String.raw`to_have_title\(\s*${literal()}`, 'g'))) {
+    const title = unquote(match[2], match[1]);
+    if (!titles.length || titles.includes(title)) continue;
+    const part = titles.find(seenTitle => seenTitle.includes(title));
+    missing.push(`to_have_title("${title}")` + (part ? `: the page title is "${part}"; match part of it with re.compile(...)` : ''));
   }
   return [...new Set(missing)];
 }
@@ -205,7 +254,9 @@ export function testerConfig(root, env = process.env) {
 
 // The browser settings the agents and the verified pytest runs used, appended to the test file itself, so the
 // file runs the same way anywhere with plain `pytest file.py`. Appended, so the module's line numbers stay the same.
-export const settingsMarker = '# --- PlaywrightPRO browser settings ---';
+export const settingsMarker = '# --- Playwright Multi Agents browser settings ---';
+// Files saved before the app was renamed carry this marker.
+const legacySettingsMarker = '# --- PlaywrightPRO browser settings ---';
 export function withSettings(code, profile) {
   const settings = {
     viewport: profile.viewport, locale: profile.locale, permissions: profile.permissions, args: profile.args,
@@ -217,33 +268,33 @@ export function withSettings(code, profile) {
 ${settingsMarker}
 # The same browser setup the agents and the verified pytest runs used, so this file runs the same way anywhere.
 import pytest
-from playwright.sync_api import expect as playwright_pro_expect
+from playwright.sync_api import expect as playwright_multi_agents_expect
 
-PLAYWRIGHT_PRO_BROWSER = ${JSON.stringify(settings)}
-playwright_pro_expect.set_options(timeout=PLAYWRIGHT_PRO_BROWSER["actionTimeoutMs"])
+PLAYWRIGHT_MULTI_AGENTS_BROWSER = ${JSON.stringify(settings)}
+playwright_multi_agents_expect.set_options(timeout=PLAYWRIGHT_MULTI_AGENTS_BROWSER["actionTimeoutMs"])
 
 
 @pytest.fixture(scope="session")
 def browser_context_args(browser_context_args):
-    return {**browser_context_args, "viewport": PLAYWRIGHT_PRO_BROWSER["viewport"],
-            "locale": PLAYWRIGHT_PRO_BROWSER["locale"], "permissions": PLAYWRIGHT_PRO_BROWSER["permissions"]}
+    return {**browser_context_args, "viewport": PLAYWRIGHT_MULTI_AGENTS_BROWSER["viewport"],
+            "locale": PLAYWRIGHT_MULTI_AGENTS_BROWSER["locale"], "permissions": PLAYWRIGHT_MULTI_AGENTS_BROWSER["permissions"]}
 
 
 @pytest.fixture(scope="session")
 def browser_type_launch_args(browser_type_launch_args):
     return {**browser_type_launch_args,
-            "args": [*browser_type_launch_args.get("args", []), *PLAYWRIGHT_PRO_BROWSER["args"]]}
+            "args": [*browser_type_launch_args.get("args", []), *PLAYWRIGHT_MULTI_AGENTS_BROWSER["args"]]}
 
 
 @pytest.fixture(autouse=True)
-def playwright_pro_timeouts(page):
-    page.set_default_timeout(PLAYWRIGHT_PRO_BROWSER["actionTimeoutMs"])
-    page.set_default_navigation_timeout(PLAYWRIGHT_PRO_BROWSER["navigationTimeoutMs"])
+def playwright_multi_agents_timeouts(page):
+    page.set_default_timeout(PLAYWRIGHT_MULTI_AGENTS_BROWSER["actionTimeoutMs"])
+    page.set_default_navigation_timeout(PLAYWRIGHT_MULTI_AGENTS_BROWSER["navigationTimeoutMs"])
     yield
 `;
 }
 // The module without the appended settings.
-export const withoutSettings = file => file.split(settingsMarker)[0].trimEnd();
+export const withoutSettings = file => file.split(settingsMarker)[0].split(legacySettingsMarker)[0].trimEnd();
 
 // Puts the server's conftest.py and the shared browser profile next to the module, and clears the last results.
 export async function prepareRunFolder(directory, profile, config) {

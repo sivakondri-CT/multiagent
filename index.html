@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PlaywrightPRO</title>
+<title>Playwright Multi Agents</title>
 <style>
   :root { font: 16px/1.5 system-ui, sans-serif; color-scheme: dark; background: #111719; color: #e5efea;
     --panel: #182125; --line: #35434a; --field: #0e161a; --border: #526269; --muted: #aabcb4; --ok: #8deabe; --warn: #ffbf8f }
@@ -98,7 +98,7 @@
   .toast[data-kind="ok"] { border-color: #3f7a62 } .toast[data-kind="warn"] { border-color: #7a5a45 }
 </style>
 <main>
-  <h1>PlaywrightPRO</h1>
+  <h1>Playwright Multi Agents</h1>
   <p>Explore a website with Playwright MCP, turn observed user flows into tests, and verify them with pytest.</p>
   <form id="setup">
     <h2>New test run</h2>
@@ -326,11 +326,11 @@
         : codex.detail;
     } else {
       const { vllm } = providerInfo;
-      renderChecks(vllm.preflight);
+      renderChecks(checking ? null : vllm.preflight);
       const context = vllm.preflight?.maxModelLen;
       const model = vllm.model + (context ? ' · ' + context.toLocaleString() + '-token context' : '');
       summary.textContent = !vllm.configured ? vllm.error
-        : checking ? 'Checking ' + vllm.base + '…'
+        : checking ? 'Checking model discovery, a completion, and tool calling at ' + vllm.base + '…'
         : vllm.preflight?.ok ? 'Ready: ' + model + ' at ' + vllm.base + '.'
         : vllm.preflight ? 'vLLM is blocked until every check passes.'
         : 'Check ' + vllm.base + ' before starting. Runs stay blocked until every check passes.';

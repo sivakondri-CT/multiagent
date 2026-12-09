@@ -109,6 +109,8 @@ test('the test file carries its browser settings after the module, and they come
   assert.match(file, /"permissions":\["camera"\]/);
   assert.equal(withoutSettings(file), module.trimEnd());
   assert.equal(withoutSettings(module), module.trimEnd());
+  // Files saved before the rename keep the old marker.
+  assert.equal(withoutSettings(module + '\n\n# --- PlaywrightPRO browser settings ---\nimport pytest\n'), module.trimEnd());
   assert.deepEqual(runPolicy(file), [], 'the settings use only allowed modules');
 });
 
@@ -116,7 +118,55 @@ test('static checks reject expect() on values and exact clock times', () => {
   const value = 'def test_a(page):\n    expect(page.title()).to_contain("Meeting")\n';
   assert.match(staticChecks(value)[0], /expect\(page\.title\(\)\): expect\(\) takes a page or a locator/);
   const clock = 'def test_a(page):\n    expect(page.get_by_text("01:25")).to_be_visible()\n';
-  assert.match(staticChecks(clock)[0], /checks the exact time "01:25"/);
+  assert.match(staticChecks(clock)[0], /values that change between runs: "01:25"/);
   const pattern = 'def test_a(page):\n    expect(page.get_by_text(re.compile(r"\\d{2}:\\d{2}"))).to_be_visible()\n';
   assert.deepEqual(staticChecks(pattern), []);
+});
+
+test('static checks reject the title element and checks that cannot fail', () => {
+  const module = body => `from playwright.sync_api import Page, expect\n\n\ndef test_join(page: Page):\n${body}\n`;
+  const [title] = staticChecks(module('    expect(page.locator("title")).to_contain_text("Meeting")'));
+  assert.match(title, /locator\("title"\).*to_have_title/);
+  const [guarded] = staticChecks(module(`    page.goto("https://example.com")
+    try:
+        # The waiting room may not appear.
+        expect(page.get_by_text("Someone will let you in shortly")).to_be_visible(timeout=30_000)
+    except:
+        pass
+    expect(page.get_by_role("button", name="Leave")).to_be_visible()`));
+  assert.match(guarded, /^Line 6 wraps expect\(\) in try\/except/);
+  // A try block without a check is not a hidden check.
+  assert.deepEqual(staticChecks(module(`    try:
+        page.get_by_role("button", name="Dismiss").click()
+    except Exception:
+        pass
+    expect(page.get_by_role("button", name="Leave")).to_be_visible()`)), []);
+});
+
+test('a page title is checked against the titles the agents saw', () => {
+  const evidence = '- Page Title: Meeting with candela technologies | Microsoft Teams\n- Page Title: Microsoft Teams';
+  assert.deepEqual(checkGrounding(`expect(page).to_have_title("Microsoft Teams")
+expect(page).to_have_title(re.compile("candela"))
+expect(page).to_have_title("Meeting with candela technologies")`, evidence), [
+    'to_have_title("Meeting with candela technologies"): the page title is "Meeting with candela technologies | Microsoft Teams"; match part of it with re.compile(...)',
+  ]);
+});
+
+test('elements are found by what stays the same, not by values that change between runs', () => {
+  const module = body => `from playwright.sync_api import Page, expect\n\n\ndef test_a(page: Page):\n${body}\n`;
+  // The Ookla test asserted one run's download speed, upload and ping.
+  const [problem] = staticChecks(module(`    expect(page.get_by_text("4")).to_be_visible()
+    expect(page.get_by_role("heading", name="335.80")).to_be_visible()
+    expect(page.locator(".upload-speed")).to_have_text("0.00")
+    expect(page.get_by_text("289.99 Mbps")).to_be_visible()
+    expect(page.get_by_role("cell", name="$9.99")).to_be_visible()`));
+  assert.match(problem, /values that change between runs: "4", "335.80", "0.00", "289.99 Mbps", "\$9.99"/);
+  assert.match(problem, /browser_inspect_element/);
+  // Fixed text, text the test typed itself, structural locators and patterns are fine.
+  assert.deepEqual(staticChecks(module(`    page.get_by_role("textbox", name="Zip").fill("12345")
+    expect(page.get_by_text("12345")).to_be_visible()
+    expect(page.get_by_text("FN-1042")).to_be_visible()
+    expect(page.locator(".download-speed")).to_be_visible()
+    expect(page.get_by_text("Download Mbps").locator("..").get_by_role("heading")).to_be_visible()
+    expect(page.get_by_role("heading", name="Results for 2 items")).to_be_visible()`)), []);
 });

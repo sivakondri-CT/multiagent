@@ -55,7 +55,7 @@ export function startFixture({ port = 0, broken = false, locatorDrift = false, f
       const title = affected && (broken === true || broken === 'title') ? 'Aurora Borealis Pocket Atlas' : item.title;
       const catalog = affected && (broken === true || broken === 'catalog') ? 'FN-9999' : item.catalog;
       return send(200, page(title, `<article><h1>${escape(title)}</h1>
-<p>Catalog number <strong>${escape(catalog)}</strong></p><p>${escape(item.summary)}</p>
+<p>Catalog number <strong class="catalog-number sc-x7f2k9q">${escape(catalog)}</strong></p><p>${escape(item.summary)}</p>
 <a href="/search?q=aurora">Back to results</a></article>`));
     }
     return send(404, page('Not found', '<h1>Not found</h1>'));

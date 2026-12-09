@@ -1,12 +1,13 @@
+import { createServer } from 'node:http';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allowedOrigins, meetingLobby, playwrightMcp, siteBlock, zoomWebClient } from '../browser.mjs';
+import { allowedOrigins, meetingAdmissionBlock, meetingLobby, observeMeetingAdmission, playwrightMcp, siteBlock, zoomWebClient } from '../browser.mjs';
 import { startFixture } from '../fixtures/search-site.mjs';
-import { checkToolCall, preflight, runLocalAgent, vllmConfig } from '../vllm.mjs';
+import { checkToolCall, engineStuck, preflight, runLocalAgent, stuckMessage, vllmConfig } from '../vllm.mjs';
 import { startFakeVllm } from './fake-vllm.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -40,6 +41,16 @@ test('preflight shows the failed check and blocks when tool calling is not confi
     assert.equal(result.ok, false);
     assert.deepEqual(statuses(result), { models: 'passed', completion: 'passed', tool_call: 'failed', tool_result: 'skipped' });
     assert.match(result.checks[2].detail, /--enable-auto-tool-choice/);
+  } finally { await fake.close(); }
+});
+
+test('preflight reports a stalled completion body as a timeout', async () => {
+  const fake = await startFakeVllm({ mode: { stallCompletion: true } });
+  try {
+    const result = await preflight(vllmConfig({ VLLM_BASE_URL: fake.base }), AbortSignal.timeout(1000));
+    assert.deepEqual(statuses(result), { models: 'passed', completion: 'failed', tool_call: 'skipped', tool_result: 'skipped' });
+    assert.match(result.checks[1].detail, /time limit/);
+    assert.equal(fake.requests.length, 1);
   } finally { await fake.close(); }
 });
 
@@ -82,6 +93,9 @@ test('tool calls are validated against the schema and the target origin', () => 
   assert.match(checkToolCall(call('browser_navigate', { url: 'https://example.org/' }), schemas, run).error, /limited to/);
   assert.match(checkToolCall(call('browser_navigate', { url: 'http://127.0.0.1:4180/', extra: 1 }), schemas, run).error, /Unknown argument/);
   assert.match(checkToolCall(call('browser_wait_for', { time: 600 }), schemas, run).error, /at most/);
+  const meeting = { origin: 'https://teams.microsoft.com' };
+  assert.deepEqual(checkToolCall(call('browser_wait_for', { time: 25 }), schemas, meeting).args, { time: 25 });
+  assert.match(checkToolCall(call('browser_wait_for', { time: 31 }), schemas, meeting).error, /at most 30/);
   assert.match(checkToolCall(call('browser_run_code', {}), schemas, run).error, /not available/);
 });
 
@@ -109,6 +123,31 @@ test('meeting runs can load provider resources and navigate to their browser joi
   assert.match(meetingLobby('- heading "Hi, Guest QA Tester. Someone will let you in shortly."'), /bypass the lobby/);
   assert.equal(meetingLobby('- button "Leave"'), null);
   assert.deepEqual(allowedOrigins({ origin: 'https://zoom.us.example.org' }), ['https://zoom.us.example.org']);
+});
+
+test('a lobby-only browser replay cannot stand in for a requested in-call flow', () => {
+  const teams = 'https://teams.microsoft.com';
+  const lobby = '- heading "Someone will let you in when the meeting starts."';
+  const controls = [{ kind: 'expect', target: 'internal:role=button[name="Leave"]' }];
+  const planner = {};
+  observeMeetingAdmission(planner, lobby, []);
+  assert.match(meetingAdmissionBlock(teams, 'Join the call and open Call health', planner, 'planner'), /Planner.*verify admission/);
+  assert.equal(meetingAdmissionBlock(teams, 'Reach the waiting room as a guest', planner, 'planner'), null);
+  assert.equal(meetingAdmissionBlock('https://example.com', 'Join the call', planner, 'planner'), null);
+  observeMeetingAdmission(planner, '- button "Leave"', controls);
+  assert.equal(meetingAdmissionBlock(teams, 'Verify Call health', planner, 'planner'), null);
+
+  const generator = {};
+  observeMeetingAdmission(generator, lobby, []);
+  assert.match(meetingAdmissionBlock(teams, 'Verify Call health', generator, 'generator'), /Generator.*verify admission/);
+});
+
+test('Speedtest loads its client and measurement services within its own allowlist', () => {
+  const speedtest = allowedOrigins({ origin: 'https://www.speedtest.net' });
+  for (const origin of ['https://r.cdnst.net', 'https://cdn.ziffstatic.com', 'https://*.prod.hosts.ooklaserver.net:8080']) {
+    assert.ok(speedtest.includes(origin));
+    assert.ok(!allowedOrigins({ origin: 'https://example.com' }).includes(origin));
+  }
 });
 
 // Counts Playwright MCP and Playwright Chromium processes so tests can prove sessions close.
@@ -220,4 +259,36 @@ test('missing usage stays unavailable and an endpoint outage fails the attempt',
   assert.deepEqual(outage.generations.at(-1), { metadata: { outcome: 'failed' }, level: 'ERROR', statusMessage: 'vLLM request failed.' });
   const wrongModel = await agentRun({ otherModel: true });
   assert.match(wrongModel.error?.message, /different model/);
+});
+
+test('a stuck vLLM engine is told apart from a busy or idle one by its own counters', async () => {
+  let counters = { running: 1, generated: 100 };
+  const server = createServer((request, response) => {
+    if (request.url !== '/metrics') return response.writeHead(404).end();
+    const metrics = `# HELP vllm:num_requests_running Running.
+vllm:num_requests_running{engine="0",model_name="m"} ${counters.running}.0
+vllm:num_requests_waiting{engine="0",model_name="m"} 0.0
+vllm:generation_tokens_total{engine="0",model_name="m"} ${counters.generated}.0
+vllm:prompt_tokens_total{engine="0",model_name="m"} 5000.0
+`;
+    if (counters.advance) counters = { ...counters, generated: counters.generated + 7 };
+    response.writeHead(200, { 'Content-Type': 'text/plain' }).end(metrics);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const config = { base: `http://127.0.0.1:${server.address().port}/v1`, key: null };
+  try {
+    // A request is running and not one token was produced: stuck.
+    assert.equal(await engineStuck(config, AbortSignal.timeout(5000), 50), true);
+    // Tokens are being produced: busy, not stuck.
+    counters = { running: 1, generated: 100, advance: true };
+    assert.equal(await engineStuck(config, AbortSignal.timeout(5000), 50), false);
+    // Nothing is running: idle.
+    counters = { running: 0, generated: 100 };
+    assert.equal(await engineStuck(config, AbortSignal.timeout(5000), 50), false);
+    // No metrics endpoint: unknown, so not reported as stuck.
+    assert.equal(await engineStuck({ base: 'http://127.0.0.1:9/v1' }, AbortSignal.timeout(5000), 50), false);
+    assert.match(stuckMessage, /Restart the vLLM server/);
+  } finally {
+    server.close();
+  }
 });

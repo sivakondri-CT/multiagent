@@ -6,9 +6,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import markdownIt from 'markdown-it';
-import { browserProfile, browserTools, meetingLobby, meetingProvider, playwrightMcp, siteBlock, zoomWebClient } from './browser.mjs';
+import { browserProfile, browserTools, meetingAdmissionBlock, meetingAdmissionTimeoutMs, meetingLobby, meetingProvider, meetingWaitSeconds, observeMeetingAdmission, playwrightMcp, siteBlock, zoomWebClient } from './browser.mjs';
+import { codexTimeoutMs, runCodexProcess } from './codex-process.mjs';
 import { configureTelemetry, traceWork, traced, endObservation, usageDetails } from './telemetry.mjs';
 import { preflight, runLocalAgent, vllmConfig } from './vllm.mjs';
+import { addSteps, recordedSteps, uncheckedAssertions, unrecordedSteps } from './recording.mjs';
 import { allowedImports, checkGrounding, failureReport, prepareRunFolder, repairScope, runPolicy, runTests, staticChecks,
   withSettings, withoutSettings,
   testerConfig } from './tester.mjs';
@@ -51,32 +53,6 @@ markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
     ? renderLink(tokens, index, options, env, renderer)
     : renderer.renderToken(tokens, index, options);
 };
-
-function command(program, args, cwd, input, onEvent, signal) {
-  return new Promise((resolve, reject) => {
-    let pending = '';
-    function handleLine(line) {
-      let event;
-      try { event = JSON.parse(line); } catch { return; }
-      onEvent(event);
-    }
-    const child = execFile(program, args, { cwd, env: codexEnvironment, timeout: 240_000, maxBuffer: 8_000_000, signal },
-      (error, stdout, stderr) => {
-        if (pending) handleLine(pending);
-        if (error) reject(new Error((stderr.trim() || stdout.trim() || error.message).slice(-6000)));
-        else resolve(stdout);
-      });
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', chunk => {
-      pending += chunk;
-      const lines = pending.split('\n');
-      pending = lines.pop();
-      for (const line of lines) handleLine(line);
-    });
-    child.stdin.on('error', () => {});
-    child.stdin.end(input);
-  });
-}
 
 // Provider status. Codex is only probed when asked, so the vLLM path never needs the executable.
 let codexCache;
@@ -152,7 +128,7 @@ function saveRun(run) {
   run.updatedAt = new Date().toISOString();
   const state = { url: run.url, provider: run.provider, model: run.model, stage: run.stage, error: run.error ?? null,
     tests: run.tests ?? null, attempts: run.attempts ?? [], progress: run.progress ?? null,
-    activity: run.activity.slice(-100), createdAt: run.createdAt, updatedAt: run.updatedAt };
+    steps: run.steps ?? [], activity: run.activity.slice(-100), createdAt: run.createdAt, updatedAt: run.updatedAt };
   run.saving = (run.saving ?? Promise.resolve())
     .then(() => writeFile(join(run.directory, 'run.json'), JSON.stringify(state))).catch(() => {});
   return run.saving;
@@ -168,6 +144,12 @@ function setStage(run, stage) {
 const evidenceLimit = 2_000_000;
 function addEvidence(run, text) {
   if (!text) return;
+  // Every action an agent completed, as the Playwright code it ran. A test may only use these steps.
+  // Every check an agent confirmed, with the step it followed in that agent's browser.
+  const steps = recordedSteps(text);
+  const cursor = run.recordCursor ??= {};
+  addSteps(run.steps ??= [], steps, cursor);
+  if (meetingProvider(run.origin)) observeMeetingAdmission(cursor, text, steps);
   const blocked = !run.siteBlocked && siteBlock(text);
   if (blocked) {
     run.siteBlocked = blocked;
@@ -269,7 +251,7 @@ async function codexAgent(run, role, prompt, browser, stage) {
   let failure;
   let result;
   try {
-    await command('codex', [...args, '-'], run.directory, input, event => {
+    const onEvent = event => {
       // Codex reports account and model errors as JSON events; stderr mostly carries WARN logs.
       if (event.type === 'error' || event.type === 'turn.failed') failure = codexError(event.message ?? event.error?.message);
       // Each invocation submits one prompt. The final turn event includes cached input in input_tokens.
@@ -292,14 +274,24 @@ async function codexAgent(run, role, prompt, browser, stage) {
           !/error|blocked/i.test(item.result?.content?.[0]?.text?.slice(0, 40) || '')) {
         run.navigated = true;
       }
-    }, run.abort?.signal);
+    };
+    await runCodexProcess('codex', [...args, '-'], {
+      cwd: run.directory, env: codexEnvironment, input, onEvent, signal: run.abort?.signal,
+      timeoutMs: codexTimeoutMs(Boolean(meetingProvider(run.origin))), role,
+    });
     result = (await readFile(output, 'utf8')).trim();
     if (!result) throw new Error(role + ' returned an empty result.');
     if (browser && !navigated) throw Object.assign(new Error(`Codex answered without opening the page in the browser, so the ${role}'s answer could not be checked.`), { noBrowser: true });
     outcome = 'completed';
     return result;
   } catch (error) {
-    throw failure ? new Error('Codex: ' + failure) : new Error(codexError(error.message) || error.message);
+    if (error.noBrowser) {
+      failure = error.message;
+      throw error;
+    }
+    failure = run.abort?.signal.aborted || error.cause?.name === 'TimeoutError' || !failure
+      ? codexError(error.message) || error.message : 'Codex: ' + failure;
+    throw new Error(failure, { cause: error });
   } finally {
     for (const open of tools.values()) endObservation(open, 'failed', { statusMessage: 'Codex stopped before the action finished.' });
     endObservation(generation, outcome, {
@@ -352,8 +344,10 @@ function codexError(text) {
 }
 
 function vllmAgent(run, role, prompt, browser, stage) {
+  // A meeting agent joins as a guest and waits for the host to admit it, every time, so it gets twice as long.
+  const config = meetingProvider(run.origin) ? { ...run.vllm, timeoutMs: run.vllm.timeoutMs * 2 } : run.vllm;
   return runLocalAgent({
-    config: run.vllm, run, stage, browser, prompt, signal: run.abort?.signal,
+    config, run, stage, browser, prompt, signal: run.abort?.signal,
     system: guardrails + (browser ? '\n\n' + localBrowserGuide : ''),
     launch: browser ? playwrightMcp(run, browserOptions) : null,
     onTool(tool, status, { text, detail } = {}) {
@@ -370,6 +364,8 @@ function vllmAgent(run, role, prompt, browser, stage) {
 async function agent(run, trace, role, prompt, browser = false) {
   run.abort?.signal.throwIfAborted();
   setStage(run, role);
+  // Each agent has its own browser, so its steps and checks start a new sequence.
+  run.recordCursor = {};
   const stage = trace?.startObservation(role, {
     input: traced(prompt), metadata: { provider: run.provider, model: run.model, browser },
   }, { asType: 'agent' });
@@ -410,20 +406,32 @@ function testFile(run) {
   return withSettings(run.code, browserProfile({ ...run, origin }));
 }
 
+function stopAtMeetingLobby(run, requirements) {
+  const message = meetingAdmissionBlock(run.origin, requirements, run.recordCursor, run.stage);
+  if (!message) return false;
+  run.error = message;
+  setStage(run, 'blocked');
+  return true;
+}
+
 async function workflow(run, requirements, trace) {
   await mkdir(run.directory, { recursive: true });
   const provider = meetingProvider(run.origin);
-  const scope = provider ? `Use ${provider}'s browser join flow. Distinguish the launcher, pre-join screen, waiting room, and in-call controls. Verify admission only after observing in-call controls. Report any sign-in or organizer admission requirement.` : 'Stay within its origin.';
+  const waitForResult = 'When a requested action starts an operation with visible progress, wait for its result in chunks of at most 10 seconds. Give it up to a minute while progress continues.';
+  const scope = provider ? `Use ${provider}'s browser join flow. Distinguish the launcher, pre-join screen, waiting room, and in-call controls. Verify admission only after observing in-call controls. ${admissionWait} Report any sign-in or organizer admission requirement. For a timed in-call requirement, use browser_wait_for in chunks of at most ${meetingWaitSeconds} seconds and confirm the call controls are still present before leaving.` : 'Stay within its origin.';
   run.plan = await agent(run, trace, 'planner', `Use Playwright MCP to open and explore ${JSON.stringify(run.url)}
-${scope} Explore only the requested ordinary UI flows. Return Markdown with exactly
+${scope} ${waitForResult} Explore only the requested ordinary UI flows. Return Markdown with exactly
 two level-two headings: "Verified cases" and "Blocked or unverified". Under Verified cases,
 give each case ID, observed steps, locator evidence and expected result in compact bullets.
 For every control, record its exact observed role and accessible name or label from a browser snapshot. Do not use MCP element refs as locator evidence.
+Confirm each expected result in the browser with browser_verify_element_visible or browser_verify_text_visible.
+${locatorRule} Describe an expected result as the elements that appear, not the values they show this time.
 Write "None" if no case was verified. Put all unobserved steps in the second section.
 Keep Verified cases under 4000 characters.
 Requirements: ${JSON.stringify(requirements)}`, true);
   await writeFile(join(run.directory, 'test-plan.md'), run.plan);
   run.planHtml = markdown.render(run.plan, { runId: run.id });
+  if (stopAtMeetingLobby(run, requirements)) return;
   const verified = run.plan.match(/^#{1,6}[ \t]+Verified cases[ \t]*\r?\n([\s\S]*?)(?=^#{1,6}[ \t]+Blocked or unverified\b|(?![\s\S]))/mi)?.[1].trim();
   if (!run.navigated || !verified || /^(?:[-*][ \t]+)?none(?:$|[.!])/i.test(verified)) {
     run.error = 'The Planner did not verify any requested cases. See the plan and browser activity.';
@@ -432,21 +440,29 @@ Requirements: ${JSON.stringify(requirements)}`, true);
   }
   // Like Playwright's own generator, ours replays each case in a browser and writes only steps that worked there.
   const result = await agent(run, trace, 'generator', `Replay each verified case below in the browser before you write its test.
-For each case: navigate to the URL, take a snapshot, then do each step with the browser tools and take a snapshot after it.
+${provider
+    ? 'Navigate to the URL once. Replay all meeting cases in order using the same guest session, and leave only after the in-call cases finish.'
+    : 'For each case, navigate to the URL again.'}
+Take a snapshot after navigation and after each browser step.
+${waitForResult} Give result assertions a timeout appropriate for the observed operation.
+Right after each step, confirm its expected result with a browser_verify_* tool, so the check is recorded on that screen.
 Then return one Python pytest module built only from what you did and saw. Import Page and expect from playwright.sync_api.
+${recordedStepsRule}
 ${meetingProvider(run.origin) ? meetingJourney : 'Define one test_* function per case using the pytest-playwright page fixture; tie each to its case ID.'}
 Write each step as the action you performed, using get_by_role(role, name=...) with the exact role and accessible name
 from your snapshots, or get_by_label, get_by_placeholder or get_by_text for text you saw. Never use MCP element refs.
-Assert with expect() the results you observed. If a step could not be performed, leave it out and say so in a comment.
+Assert with the expect() lines recorded for your checks. If a step could not be performed, leave it out and say so in a comment.
 Use absolute URLs for string URL assertions. Use text locators for literal text inside formatting elements.
 For text split across nested elements, assert the observed value on its own element or check the complete text of the enclosing element.
 Keep tests independent and start each at the exact supplied URL. Import only what you use, and only from: ${allowedImports}. Return only source code.
 Do not assert loading spinners or page titles that change while the page loads; wait for the control you use next.
-Do not assert tooltips: they depend on where the mouse is. Do not assert values that change over time, such as a
-call timer or a clock: match them with a pattern, for example to_have_text(re.compile(r"\\d{2}:\\d{2}")).
+Do not assert tooltips: they depend on where the mouse is.
+${locatorRule}
 The module will run with pytest in the same browser setup, and any locator you did not see in a snapshot is rejected.
 URL: ${JSON.stringify(run.url)}
-Verified cases: ${verified.slice(0, 4000)}`, true);
+Verified cases: ${verified.slice(0, 4000)}
+${recordedList(run)}`, true);
+  if (stopAtMeetingLobby(run, requirements)) return;
   await putCode(run, result);
   await verify(run, trace);
 }
@@ -466,7 +482,15 @@ async function verify(run, trace, failure = null) {
       // Compare with the Generator's module, not the last repair, so assertions cannot be removed a few at a time.
       previous = run.attempts[0]?.code ?? run.code;
       run.progress = { repairs, maxRepairs: config.repairs, testRun: 0 };
-      await heal(run, trace, failure);
+      try {
+        await heal(run, trace, failure);
+      } catch (error) {
+        if (run.abort?.signal.aborted) throw error;
+        // The module pytest last ran stays, marked as not verified, rather than losing the run.
+        run.error = `The Healer could not finish repair ${repairs}: ${error.message} The last tested version is kept: it is not verified.`;
+        setStage(run, 'unverified');
+        return;
+      }
     }
     const result = await runTester(run, trace, config, repairs, previous, previous ? lastRun : null);
     if (!result.rejected && result.tests.length) lastRun = { code: run.code, tests: result.tests };
@@ -503,6 +527,8 @@ async function runTester(run, trace, config, repairs, previous, lastRun) {
   const policy = runPolicy(run.code);
   const guards = [...staticChecks(run.code, previous), ...repairScope(lastRun?.code, run.code, lastRun?.tests)];
   const unseen = checkGrounding(run.code, evidence);
+  const unperformed = unrecordedSteps(run.code, run.steps, run.url);
+  const unchecked = uncheckedAssertions(run.code, run.steps);
   const notRun = (summary, failure) => ({ passed: false, rejected: true, summary, failure, output: '', tests: [] });
   let result;
   if (policy.length) {
@@ -511,10 +537,35 @@ async function runTester(run, trace, config, repairs, previous, lastRun) {
       `The module was not run. It ${reason} Import only ${allowedImports}, and use no dynamic code.`);
   } else if (guards.length) {
     result = notRun('Not run: ' + guards.join(' '), 'The module was not run. ' + guards.join(' '));
-  } else if (unseen.length) {
-    result = notRun(`Not run: ${unseen.length} locator${unseen.length === 1 ? '' : 's'} no agent saw on the page`,
-      `The module was not run because no browser snapshot contains these locators, so they are guesses: ${unseen.join('; ')}.
-Open the page, find the real controls, and use their exact roles and names.`);
+  } else if (unperformed.length || unseen.length || unchecked.length) {
+    const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+    const summary = [unperformed.length && count(unperformed.length, 'step') + ' no agent performed in the browser',
+      unseen.length && count(unseen.length, 'locator') + ' no agent saw on the page',
+      unchecked.length && count(unchecked.length, 'check') + ' no agent confirmed on that screen'].filter(Boolean).join(', ');
+    const sections = [];
+    if (unperformed.length) {
+      sections.push(`No agent performed these steps in the browser:
+${unperformed.map(step => '- ' + step).join('\n')}
+Do each step in the browser first, then copy its recorded Python from the "Ran Playwright code (Python)" section.`);
+    }
+    if (unseen.length) {
+      sections.push(`No browser snapshot contains these locators: ${unseen.join('; ')}.
+Open the page, find the real controls, and use their exact roles and names. If the page has no such element, check what
+the page does show for the same thing, such as its title with expect(page).to_have_title(...).`);
+    }
+    if (unchecked.length) {
+      sections.push(`No agent confirmed these checks in the browser right after the step the test makes them after:
+${unchecked.slice(0, 25).map(check => `- line ${check.line}: ${check.text}${check.after ? ' (after ' + check.after + ')' : ''}`
+  + (check.seenAfter.length ? `: it was confirmed only after ${check.seenAfter.slice(0, 2).join(' and after ')}, on another screen` : '')).join('\n')}
+Do the test's steps in the browser in order. Right after the step before each check, confirm it with
+browser_verify_element_visible, browser_verify_text_visible or browser_verify_value, and copy the expect() line recorded
+for it. If the element is not on that screen, check what is there instead.`);
+    }
+    result = notRun('Not run: ' + summary, `The module was not run because parts of it are guesses.
+
+${sections.join('\n\n')}
+Replace a check rather than delete it: the number of assertions may not go down.
+${recordedList(run)}`);
   } else {
     await prepareRunFolder(run.directory, browserProfile(run), config);
     for (let testRun = 1; testRun <= 2; testRun++) {
@@ -549,15 +600,51 @@ Open the page, find the real controls, and use their exact roles and names.`);
   return result;
 }
 
+// The steps agents performed so far and the checks they confirmed after them, in Python, for the Generator and
+// Healer to build the test from.
+function recordedList(run) {
+  const steps = (run.steps ?? []).filter(step => step.kind !== 'expect').map(step => step.python);
+  const checks = (run.steps ?? []).filter(step => step.kind === 'expect')
+    .map(check => check.python + (check.afterPython ? '  # confirmed after: ' + check.afterPython : ''));
+  return [steps.length && 'Steps agents have performed in the browser so far, as recorded Python:\n' + steps.join('\n').slice(0, 5000),
+    checks.length && 'Checks agents confirmed in the browser, each right after the step in its comment:\n' + checks.join('\n').slice(0, 5000)]
+    .filter(Boolean).join('\n');
+}
+
+// A check finds the right element. A value that changes between runs cannot find it the next time.
+const locatorRule = `Checks are there to find the right elements, not to compare values. Identify each element by what stays the
+same between runs, in this order: a test id; its role with a fixed accessible name, such as a button's label; its label;
+a stable CSS selector (id or class) from browser_inspect_element, which also records the check. Never put a value that
+changes between runs (a measurement, count, price, time or score) in a locator or an expected text: find its element by
+CSS or by the fixed label next to it, and check that it is visible. Use the text an element shows only as a last
+resort, when it is fixed and nothing else identifies the element.`;
+
+// Every step of a test is a recorded browser action, so code is built from what worked, not retyped from memory.
+const recordedStepsRule = `Build every step (goto, click, fill, press, check, select, hover, keyboard) from the code recorded for
+browser actions under "Ran Playwright code" in your browser results, or from the recorded Python listed below, copied
+exactly. Recorded JavaScript translates one to one: getByRole('button', { name: 'Join' }).click() is
+get_by_role("button", name="Join").click(). A step no agent performed in the browser is rejected before pytest runs.
+Checks are recorded the same way. Right after a step, confirm what it should show with browser_verify_element_visible
+(role and accessible name from the snapshot), browser_verify_text_visible, browser_verify_value or
+browser_inspect_element, and copy the expect() line it records. Add timeout=... where the page needs time, as for admission to a meeting. A check no agent confirmed in
+the browser right after the same step is rejected before pytest runs: an element seen on one screen, such as the
+pre-join screen, is not there on the next. Never wrap expect() in try/except.`;
+
 // Each test joins a meeting as a new guest, who may wait for admission and counts as one more automated join.
 // So a meeting is tested as one journey, as the lab's Zoom and Teams scripts do.
+const admissionWait = `For a requested in-call flow, keep the join request pending for up to ${meetingAdmissionTimeoutMs / 1000} seconds. Use browser_wait_for for at most ${meetingWaitSeconds} seconds at a time, checking for in-call controls between waits. Do not cancel or rejoin while waiting for admission.`;
 const meetingJourney = `This is an online meeting. Write ONE test_* function (pytest-playwright page fixture) that follows
 the whole journey in order, as one guest: join, then each in-call case, then leave. Mark each case ID with a comment and
 assert with expect() after each step. The meeting page can take up to a minute to load, so wait for its first
 control with expect(...).to_be_visible(timeout=60_000). Admission can take a while: after joining, wait for the in-call "Leave" button
-with expect(page.get_by_role("button", name="Leave")).to_be_visible(timeout=90_000). Its name does not change with
+with expect(page.get_by_role("button", name="Leave")).to_be_visible(timeout=${meetingAdmissionTimeoutMs}); in the browser, wait until the call
+controls appear, then confirm Leave with browser_verify_element_visible right after the join click. Its name does not change with
 the camera or microphone, unlike their buttons. The camera and microphone start as they were on the pre-join screen.
-For a required time in the call wait with page.wait_for_timeout(130_000): the number is milliseconds, passed alone.`;
+The lobby can be skipped or disappear as soon as the organizer admits the guest. Unless the user explicitly requested a lobby
+check, go straight from Join to waiting for Leave. Verify media settings before Join and after admission on the respective screens.
+${admissionWait}
+During browser replay, use browser_wait_for in chunks of at most ${meetingWaitSeconds} seconds for timed waits.
+In Python, a two-minute wait is page.wait_for_timeout(120_000): pass the millisecond value as a positional argument.`;
 
 async function heal(run, trace, failure) {
   const result = await agent(run, trace, 'healer', `Return only a repaired Python pytest module. Import Page and expect from playwright.sync_api. Keep test_* functions using the pytest-playwright page fixture.
@@ -567,9 +654,13 @@ snapshot where it fails. Fix locators, waits and the order of steps to match exa
 observed roles and accessible names. Change only the failing tests. Do not guess at controls you did not see.
 Steps before a failing line ran and passed: keep them exactly. You may add steps before the failing line, such as a
 wait, and change the failing step and the ones after it. Keep passing tests as they are. Do not assert tooltips.
+${locatorRule} When a value differs from what the test expects, never change it to the value you see now: identify
+the element without its value instead. That is a correct check, not a weaker one.
 Do not weaken or drop assertions to make pytest pass, and never rewrite a test to stop at an earlier screen than its
-case reaches. If an assertion is wrong, replace it with a correct check of the same thing; never delete it. Keep a failing assertion only for a real product defect you confirmed in the browser.${meetingProvider(run.origin) ? '\n' + meetingJourney : ''} Import only what you use, and only from: ${allowedImports}.
+case reaches. If an assertion is wrong, replace it with a correct check of the same thing; never delete it.
+${recordedStepsRule} Keep a failing assertion only for a real product defect you confirmed in the browser.${meetingProvider(run.origin) ? '\n' + meetingJourney : ''} Import only what you use, and only from: ${allowedImports}.
 URL: ${JSON.stringify(run.url)}
+${recordedList(run)}
 Failure report:
 ${failure.slice(0, 12_000)}
 Spec:
@@ -751,7 +842,7 @@ const server = createServer(async (req, res) => {
   } catch (error) {
     send(res, 400, { error: error.message });
   }
-}).listen(port, '127.0.0.1', () => console.log('PlaywrightPRO at http://127.0.0.1:' + port));
+}).listen(port, '127.0.0.1', () => console.log('Playwright Multi Agents at http://127.0.0.1:' + port));
 
 // Flush pending traces before exit. server.close() alone can wait on open keep-alive connections.
 if (telemetry) {

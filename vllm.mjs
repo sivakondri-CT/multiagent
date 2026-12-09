@@ -3,7 +3,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ErrorCode } from '@modelcontextprotocol/sdk/types.js';
-import { browserTools, canNavigateTo, meetingProvider } from './browser.mjs';
+import { browserTools, canNavigateTo, meetingProvider, meetingWaitSeconds } from './browser.mjs';
+import { pythonRecording } from './recording.mjs';
 import { endObservation, traced, usageDetails } from './telemetry.mjs';
 
 // The model drives these actions. The runner saves preview.png itself after page changes.
@@ -13,7 +14,10 @@ const pageChanges = new Set(['browser_navigate', 'browser_click', 'browser_type'
 const limits = { callsPerResponse: 4, invalidCalls: 3, argumentChars: 8000, stringChars: 2000,
   toolText: 12_000, waitSeconds: 10, requestMs: 180_000,
   // Longer than a page load (60 s) plus the snapshot that follows it. A timed-out action is reported to the model.
-  toolMs: 90_000, toolTimeouts: 3, browserRefusals: 2 };
+  toolMs: 90_000, toolTimeouts: 3, browserRefusals: 2,
+  // After a request gets no answer, how long vLLM's counters are watched for any progress.
+  stallProbeMs: 10_000 };
+const preflightRequest = { requestMs: 25_000, retries: 0 };
 const positive = (value, fallback) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
 
 export function vllmConfig(env = process.env) {
@@ -36,13 +40,48 @@ export function vllmConfig(env = process.env) {
   };
 }
 
-// Network errors, per-request timeouts and 5xx answers are retried twice with backoff; 4xx answers are not.
-async function callApi(config, path, payload, signal) {
+// A stuck engine keeps answering /models and /health while every completion waits forever.
+export const stuckMessage = 'vLLM is stuck: the server accepts requests, but its engine has stopped generating '
+  + '(its requests stay running and no tokens are produced). /models and /health still answer, so only a completion '
+  + 'shows it. Restart the vLLM server; no change in this app can make it answer.';
+
+// Reads vLLM's own counters (/metrics) twice: stuck means requests are running or queued and not one token was
+// processed in between. false when the server is idle, making progress, or has no metrics.
+export async function engineStuck(config, signal, waitMs = limits.stallProbeMs) {
+  const root = config.base.replace(/\/v1$/, '');
+  const read = async () => {
+    const response = await fetch(root + '/metrics', { redirect: 'error',
+      headers: config.key ? { Authorization: 'Bearer ' + config.key } : {},
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
+    if (!response.ok) return null;
+    const lines = (await response.text()).split('\n');
+    const sum = name => lines.filter(line => line.startsWith(name + '{') || line.startsWith(name + ' '))
+      .reduce((total, line) => total + Number(line.trim().split(/\s+/).at(-1)), 0);
+    return { busy: sum('vllm:num_requests_running') + sum('vllm:num_requests_waiting'),
+      tokens: sum('vllm:generation_tokens_total') + sum('vllm:prompt_tokens_total') };
+  };
+  try {
+    const before = await read();
+    if (!before?.busy) return false;
+    await sleep(waitMs, undefined, { signal });
+    const after = await read();
+    return Boolean(after?.busy) && after.tokens === before.tokens;
+  } catch {
+    return false;
+  }
+}
+
+// Agent requests retry transient failures. The readiness check reports them once. A request that got no answer from a
+// stuck engine is not retried: the run stops with a message that says the server needs a restart.
+async function callApi(config, path, payload, signal, { requestMs = limits.requestMs, retries = 2 } = {}) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await callOnce(config, path, payload, signal);
+      return await callOnce(config, path, payload, signal, requestMs);
     } catch (error) {
-      if (!error.transient || signal.aborted || attempt >= 2) throw error;
+      if (error.timedOut && !signal.aborted && await engineStuck(config, signal)) {
+        throw Object.assign(new Error(stuckMessage), { stuck: true });
+      }
+      if (!error.transient || signal.aborted || attempt >= retries) throw error;
       await sleep(1000 * 3 ** attempt, undefined, { signal }).catch(() => {});
     }
   }
@@ -50,8 +89,9 @@ async function callApi(config, path, payload, signal) {
 
 const stopped = signal => signal.reason?.name === 'TimeoutError' ? 'The vLLM run reached its time limit.' : 'Cancelled.';
 
-async function callOnce(config, path, payload, signal) {
-  let response;
+async function callOnce(config, path, payload, signal, requestMs) {
+  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(requestMs)]);
+  let response, raw;
   try {
     response = await fetch(config.base + path, {
       method: payload ? 'POST' : 'GET',
@@ -60,14 +100,16 @@ async function callOnce(config, path, payload, signal) {
         ...(config.key ? { Authorization: 'Bearer ' + config.key } : {}),
       },
       redirect: 'error', body: payload ? JSON.stringify(payload) : undefined,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(limits.requestMs)]),
+      signal: requestSignal,
     });
-  } catch (error) {
+    raw = await response.text();
+  } catch {
     if (signal.aborted) throw new Error(stopped(signal));
-    throw Object.assign(new Error(error.name === 'TimeoutError' ? `vLLM did not answer ${path} in time.`
-      : `vLLM could not be reached at ${path}.`), { transient: true });
+    const timedOut = requestSignal.reason?.name === 'TimeoutError';
+    throw Object.assign(new Error(timedOut
+      ? `vLLM did not answer ${path} within ${Math.round(requestMs / 1000)} seconds.`
+      : `vLLM could not be reached at ${path}.`), { transient: true, timedOut });
   }
-  const raw = await response.text().catch(() => '');
   if (!response.ok) {
     let detail = '';
     try { detail = JSON.parse(raw)?.error?.message || JSON.parse(raw)?.message || ''; } catch { /* Not JSON. */ }
@@ -94,8 +136,8 @@ function chatBody(config, messages, tools, maxTokens = config.maxTokens, firstNa
   };
 }
 
-const chat = (config, messages, tools, signal, maxTokens, firstNavigation) =>
-  callApi(config, '/chat/completions', chatBody(config, messages, tools, maxTokens, firstNavigation), signal);
+const checkChat = (config, messages, tools, signal, maxTokens) =>
+  callApi(config, '/chat/completions', chatBody(config, messages, tools, maxTokens), signal, preflightRequest);
 
 // The fields of an assistant message that Langfuse shows: text, tool calls and reasoning.
 function assistantMessage(message) {
@@ -136,7 +178,7 @@ const preflightChecks = [
 ];
 
 // Runs the sequence a vLLM run needs. Never throws: each check reports passed, failed, or skipped.
-export async function preflight(config, signal = AbortSignal.timeout(240_000)) {
+export async function preflight(config, signal = AbortSignal.timeout(90_000)) {
   const checks = preflightChecks.map(([id, label]) => ({ id, label, status: 'skipped', detail: '' }));
   const result = { ok: false, model: config.model ?? null, checkedAt: new Date().toISOString(), checks };
   let index = 0;
@@ -144,7 +186,7 @@ export async function preflight(config, signal = AbortSignal.timeout(240_000)) {
   try {
     if (config.error) throw new Error(config.error);
     try {
-      const listed = await callApi(config, '/models', null, signal);
+      const listed = await callApi(config, '/models', null, signal, preflightRequest);
       const ids = Array.isArray(listed?.data) ? listed.data.map(entry => entry?.id).filter(id => typeof id === 'string') : [];
       if (!config.model) {
         if (ids.length !== 1) {
@@ -165,7 +207,8 @@ export async function preflight(config, signal = AbortSignal.timeout(240_000)) {
     }
     result.model = config.model;
 
-    const reply = await chat(config, [{ role: 'user', content: 'Reply with the single word: ready' }], [], signal, 512);
+    const reply = await checkChat(config, [{ role: 'user', content: 'Reply with the single word: ready' }], [],
+      signal, isQwen3(config.model) ? 32 : 512);
     if (!finalText(reply.choices?.[0]?.message?.content)) throw new Error('The model returned an empty completion.');
     pass('The model answered.');
 
@@ -180,7 +223,7 @@ export async function preflight(config, signal = AbortSignal.timeout(240_000)) {
     ];
     let message, call;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const reply = await chat(config, messages, [probe], signal, 1024);
+      const reply = await checkChat(config, messages, [probe], signal, 1024);
       message = reply.choices?.[0]?.message;
       const candidate = message?.tool_calls?.[0];
       if (candidate?.id && candidate.function?.name === 'lookup_status' && parseArguments(candidate)?.system === system) {
@@ -196,7 +239,7 @@ export async function preflight(config, signal = AbortSignal.timeout(240_000)) {
     const code = 'PW-' + randomUUID().slice(0, 8).toUpperCase();
     messages.push({ role: 'assistant', content: message.content || '', tool_calls: [call] },
       { role: 'tool', tool_call_id: call.id, content: code });
-    const last = await chat(config, messages, [probe], signal, 1024);
+    const last = await checkChat(config, messages, [probe], signal, 1024);
     const answer = last.choices?.[0]?.message;
     if (answer?.tool_calls?.length) throw new Error('The model called the tool again instead of using its result.');
     if (!finalText(answer?.content).includes(code)) throw new Error('The model did not use the tool result in its reply.');
@@ -204,7 +247,7 @@ export async function preflight(config, signal = AbortSignal.timeout(240_000)) {
     result.ok = true;
   } catch (error) {
     checks[index].status = 'failed';
-    checks[index].detail = error.message;
+    checks[index].detail = signal.reason?.name === 'TimeoutError' ? 'The vLLM check reached its time limit.' : error.message;
   }
   return result;
 }
@@ -250,8 +293,9 @@ export function checkToolCall(call, schemas, run) {
     const { filename, ...inline } = args;
     return { name, args: inline };
   }
-  if (name === 'browser_wait_for' && args.time != null && !(args.time >= 0 && args.time <= limits.waitSeconds)) {
-    return { error: `Wait at most ${limits.waitSeconds} seconds.` };
+  if (name === 'browser_wait_for' && args.time != null) {
+    const maxWait = meetingProvider(run.origin) ? meetingWaitSeconds : limits.waitSeconds;
+    if (!(args.time >= 0 && args.time <= maxWait)) return { error: `Wait at most ${maxWait} seconds.` };
   }
   return { name, args };
 }
@@ -284,7 +328,7 @@ export async function runLocalAgent({ config, run, system, prompt, browser, laun
   const repeats = new Map();
   try {
     if (browser) {
-      client = new Client({ name: 'playwrightpro', version: '1.0.0' });
+      client = new Client({ name: 'playwright-multi-agents', version: '1.0.0' });
       await client.connect(new StdioClientTransport({ ...launch, cwd: run.directory, env: browserEnvironment(), stderr: 'ignore' }),
         { signal, timeout: 30_000 });
       const { tools: available } = await client.listTools(undefined, { signal, timeout: 15_000 });
@@ -399,14 +443,16 @@ export async function runLocalAgent({ config, run, system, prompt, browser, laun
           continue;
         }
         const fullText = (outcome.content || []).filter(item => item.type === 'text').map(item => item.text).join('\n');
-        const text = fullText.slice(0, limits.toolText);
+        // The model sees the recorded code of each action in Python, the language of the test it writes.
+        const text = pythonRecording(fullText).slice(0, limits.toolText);
         onTool(checked.name, outcome.isError ? 'failed' : 'completed', { text: fullText, detail: outcome.isError ? text : undefined });
         if (checked.name === 'browser_navigate' && !outcome.isError) navigated = true;
         // Small local models can loop on an action that has no effect. Say so instead of capping requests.
         const key = checked.name + JSON.stringify(checked.args);
         const count = (repeats.get(key) || 0) + 1;
         repeats.set(key, count);
-        const note = count > 1 && !['browser_snapshot', 'browser_wait_for'].includes(checked.name)
+        // Checks are repeated on purpose, after each step that should leave the element in place.
+        const note = count > 1 && !['browser_snapshot', 'browser_wait_for'].includes(checked.name) && !checked.name.startsWith('browser_verify_')
           ? `\n\nNote: you have now run this exact action ${count} times. If the page did not change, it will not change by repeating it. Try a different element or route, or finish and list this step under "Blocked or unverified".`
           : '';
         messages.push({ role: 'tool', tool_call_id: call.id, content: (text || 'Done.') + note });

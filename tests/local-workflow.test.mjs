@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { access, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -55,7 +55,7 @@ test('Planner, Generator, and Healer run on vLLM without Codex or OpenAI credent
   server.stderr.on('data', chunk => { log += chunk; });
   try {
     await new Promise((resolve, reject) => {
-      server.stdout.on('data', chunk => { if (String(chunk).includes('PlaywrightPRO at')) resolve(); });
+      server.stdout.on('data', chunk => { if (String(chunk).includes('Playwright Multi Agents at')) resolve(); });
       server.on('exit', code => reject(new Error('server exited ' + code + ': ' + log)));
     });
     const origin = `http://127.0.0.1:${port}`;
@@ -117,6 +117,14 @@ test('Planner, Generator, and Healer run on vLLM without Codex or OpenAI credent
     for (const name of ['test-plan.md', 'test_generated.py', 'preview.png', 'videos']) assert.ok(files.includes(name), name);
     assert.ok((await readdir(join(directory, 'videos'))).some(name => name.endsWith('.webm')), 'the browser recording was saved');
 
+    // Playwright MCP recorded each action's code; those are the steps the test was checked against.
+    const recorded = JSON.parse(await readFile(join(directory, 'run.json'), 'utf8')).steps.map(step => step.python);
+    for (const step of ['page.get_by_role("searchbox", name="Search catalog").fill("aurora")',
+      'page.get_by_role("searchbox", name="Search catalog").press("Enter")',
+      'page.get_by_role("link", name="Aurora Borealis Field Guide").click()']) {
+      assert.ok(recorded.includes(step), step + ' in ' + JSON.stringify(recorded));
+    }
+
     const generated = join(directory, 'test_generated.py');
     for (const name of ['run.json', 'conftest.py', 'profile.json', 'mcp-config.json']) assert.ok(!hasPython || files.includes(name), name);
     if (hasPython) {
@@ -125,7 +133,7 @@ test('Planner, Generator, and Healer run on vLLM without Codex or OpenAI credent
       // The downloaded test carries its browser settings, so plain pytest runs it the same way in any folder.
       const download = await fetch(`${origin}/runs/${id}/code`);
       const file = await download.text();
-      assert.match(file, /# --- PlaywrightPRO browser settings ---/);
+      assert.match(file, /# --- Playwright Multi Agents browser settings ---/);
       assert.ok(file.startsWith(ready.code), 'the module comes first, so its line numbers match the run');
       const elsewhere = await mkdtemp(join(tmpdir(), 'playwrightpro-download-'));
       await writeFile(join(elsewhere, 'test_downloaded.py'), file);
@@ -157,7 +165,8 @@ test('Planner, Generator, and Healer run on vLLM without Codex or OpenAI credent
       // A test that passes once and fails on the identical second run is flaky, not verified. Cancel stops the repairs.
       mode.guessedFirst = false;
       await fixture.close();
-      fixture = await startFixture({ port: fixturePort, flakyFrom: 3 });
+      // The Planner and the Generator each open the detail page once, then the first pytest run; the second run fails.
+      fixture = await startFixture({ port: fixturePort, flakyFrom: 4 });
       const flakyRun = await call('/runs', { url: fixture.url, requirements: scenario.requirements, provider: 'vllm' });
       assert.equal(flakyRun.status, 202, JSON.stringify(flakyRun.body));
       // The live stream sends the run's state as Server-Sent Events.
@@ -188,6 +197,29 @@ test('Planner, Generator, and Healer run on vLLM without Codex or OpenAI credent
     assert.match(refused.error, /answered without opening the page in the browser/);
     assert.equal(refused.activity.filter(event => event.role === 'generator' && event.action === 'answer').length, 2);
     mode.neverBrowse = false;
+
+    // A step no agent performed is stopped before pytest runs, and the Healer replaces it with the recorded one.
+    if (hasPython) {
+      mode.unperformedFirst = true;
+      const stepped = await call('/runs', { url: fixture.url, requirements: scenario.requirements, provider: 'vllm' });
+      assert.equal(stepped.status, 202, JSON.stringify(stepped.body));
+      const rebuilt = await until(stepped.body.id, run => ['blocked', 'ready', 'failed', 'unverified', 'cancelled'].includes(run.stage));
+      assert.match(rebuilt.attempts[0].summary, /^Not run: 1 step no agent performed in the browser/);
+      assert.equal(rebuilt.stage, 'ready', rebuilt.error);
+      assert.doesNotMatch(rebuilt.code, /name="Search"\)\.click/);
+      mode.unperformedFirst = false;
+
+      // Checks no agent confirmed in the browser are stopped too, and the Healer confirms them before it answers.
+      mode.uncheckedFirst = true;
+      const checked = await call('/runs', { url: fixture.url, requirements: scenario.requirements, provider: 'vllm' });
+      assert.equal(checked.status, 202, JSON.stringify(checked.body));
+      const confirmed = await until(checked.body.id, run => ['blocked', 'ready', 'failed', 'unverified', 'cancelled'].includes(run.stage));
+      assert.match(confirmed.attempts[0].summary, /^Not run: 2 checks no agent confirmed on that screen/);
+      assert.equal(confirmed.stage, 'ready', confirmed.error);
+      assert.ok(confirmed.activity.some(event => event.role === 'healer' && event.action === 'verify element visible'),
+        JSON.stringify(confirmed.activity.filter(event => event.role === 'healer').map(event => event.action)));
+      mode.uncheckedFirst = false;
+    }
 
     // A page that turns the browser away as a bot stops the run at once instead of retrying into it.
     await fixture.close();

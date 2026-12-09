@@ -5,7 +5,9 @@ import { createServer } from 'node:http';
 export const healedMarker = '# Healed: locator verified against the live page.';
 
 // guessed: the heading text is assumed instead of taken from the verified case, so pytest fails.
-export function pythonModule(url, healed = false, guessed = false) {
+// unperformed: it clicks a Search button no agent clicked, instead of the recorded Enter key.
+// The Healer's module needs no browser checks of its own: the Generator confirmed the same checks after the same step.
+export function pythonModule(url, healed = false, guessed = false, unperformed = false) {
   return `${healed ? healedMarker + '\n' : ''}from playwright.sync_api import Page, expect
 
 URL = ${JSON.stringify(url)}
@@ -15,7 +17,7 @@ def test_so1_search_and_open_field_guide(page: Page) -> None:
     """SO-1: a guest searches for aurora and opens the field guide."""
     page.goto(URL)
     page.get_by_role("searchbox", name="Search catalog").fill("aurora")
-    page.get_by_role("button", name="Search").click()
+    ${unperformed ? 'page.get_by_role("button", name="Search").click()' : 'page.get_by_role("searchbox", name="Search catalog").press("Enter")'}
     page.get_by_role("link", name="Aurora Borealis Field Guide").click()
     expect(page.get_by_role("heading", level=1)).to_have_text("${guessed ? 'Aurora Field Guide' : 'Aurora Borealis Field Guide'}")
     expect(page.get_by_text("FN-1042")).to_be_visible()
@@ -62,14 +64,25 @@ export async function startFakeVllm({ model = 'local-test-model', mode = {} } = 
     // neverBrowse: they never use it.
     const refused = messages.some(message => message.role === 'user' && /answered without using the browser/.test(message.content));
     if ((generator || healer) && !toolText.length && (!refused || mode.neverBrowse)) {
-      return { content: '```python\n' + pythonModule(url, healer, generator && mode.guessedFirst) + '```' };
+      return { content: '```python\n' + pythonModule(url, healer, generator && mode.guessedFirst, generator && mode.unperformedFirst) + '```' };
     }
     if (!toolText.length || toolText.every(text => text.startsWith('Error:'))) {
       return { tool_calls: [call('browser_navigate', { url })] };
     }
-    // The Generator replays the case in the browser before it writes the module.
-    if (generator) return { content: '```python\n' + pythonModule(url, false, mode.guessedFirst) + '```' };
-    if (healer) return { content: 'The repaired locator uses observed text.\n\n' + '```python\n' + pythonModule(url, true) + '```' };
+    // The Generator replays the case in the browser and confirms its checks on the result page before it writes the
+    // module. uncheckedFirst: it writes the module without confirming them, and the Healer, told so, confirms them.
+    const replays = generator || (healer && /No agent confirmed these checks/.test(user));
+    if (healer && !replays) return { content: 'The repaired locator uses observed text.\n\n' + '```python\n' + pythonModule(url, true) + '```' };
+    if (replays && toolText.some(text => /FN-1042/.test(text))) {
+      const confirms = healer || !mode.uncheckedFirst;
+      if (confirms && !toolText.some(text => /expect\(page\.get_by_role\("heading"/.test(text))) {
+        return { tool_calls: [call('browser_verify_element_visible', { role: 'heading', accessibleName: 'Aurora Borealis Field Guide' })] };
+      }
+      if (confirms && !toolText.some(text => /expect\(page\.get_by_text\("FN-1042"\)/.test(text))) {
+        return { tool_calls: [call('browser_verify_text_visible', { text: 'FN-1042' })] };
+      }
+      return { content: '```python\n' + pythonModule(url, healer, generator && mode.guessedFirst, generator && mode.unperformedFirst) + '```' };
+    }
     if (/FN-1042/.test(latest)) return { content: mode.singleHash ? plan.replace(/^## /gm, '# ') : plan };
     const link = /link "Aurora Borealis Field Guide"[^\n]*?\[ref=(e\d+)\]/.exec(latest);
     if (link) return { tool_calls: [call('browser_click', { element: 'Aurora Borealis Field Guide link', ref: link[1] })] };
@@ -97,6 +110,11 @@ export async function startFakeVllm({ model = 'local-test-model', mode = {} } = 
     if (request.method === 'POST' && request.url === '/v1/chat/completions') {
       const body = JSON.parse(raw);
       requests.push(body);
+      if (mode.stallCompletion) {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.write('{"choices":');
+        return;
+      }
       if (mode.failAfter != null && requests.length > mode.failAfter) {
         return json(503, { error: { message: 'Service unavailable' } });
       }
